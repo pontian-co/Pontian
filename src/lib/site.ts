@@ -6,6 +6,8 @@ export const site = {
   url: process.env.NEXT_PUBLIC_SITE_URL ?? "https://www.pontian.co",
   // Digits only, country code first. Used for the call link and wa.me.
   phone: process.env.NEXT_PUBLIC_PHONE ?? "14073998113",
+  // Client workspaces live on their own subdomains, served by separate Vercel projects.
+  clientLoginUrl: process.env.NEXT_PUBLIC_CLIENT_LOGIN_URL ?? "https://mf.pontian.co",
 };
 
 export const telUrl = () => `tel:+${site.phone}`;

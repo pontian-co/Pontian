@@ -6,6 +6,9 @@
 .logoArtwork { position: absolute; width: 29.5px; height: 29.5px; max-width: none; left: -3px; top: -4.8px; }
 .actions { display: flex; align-items: center; gap: 22px; }
 .start { display: grid; place-items: center; height: 32px; width: clamp(130px, 12.7vw, 260px); background: #f8f8f6; color: #252525; font-size: 13px; letter-spacing: -.35px; transition: background 160ms; }
+.login { position: relative; display: grid; place-items: center; height: 32px; padding: 0 2px; color: #d4d4d2; font-size: 13px; letter-spacing: -.35px; white-space: nowrap; transition: color 160ms; }
+.login::before { content: ""; position: absolute; inset: -6px -8px; }
+.login:hover { color: #fff; }
 .tools { display: flex; }
 .iconButton { display: grid; place-items: center; width: 32px; height: 32px; background: #f8f8f6; color: #252525; cursor: pointer; transition: background 160ms; }
 .iconButton + .iconButton { border-left: 1px solid #8b8b8b; }
@@ -56,10 +59,13 @@
   .header { top: 10px; width: calc(100% - 24px - 8px * var(--nav-progress, 0)); height: 50px; padding: 0 12px; border-radius: 8px; gap: 10px; }
   .actions { gap: 10px; }
   .start { width: auto; padding: 0 11px; height: 32px; font-size: 11px; }
+  .login { font-size: 11px; }
   .hero { padding: 120px 24px 100px; }
   .headline { font-size: clamp(38px, 7.5vw, 54px); line-height: 1.15; letter-spacing: -.05em; max-width: 580px; }
   .headline span + span { margin-top: .2em; }
   .panel { padding: 24px; }
 }
 @media (max-width: 380px) { .actions { gap: 8px; } .start { padding: 0 8px; } .brand { font-size: 18px; } .header { padding: 0 10px; } }
+/* Below this width the link pushes Get Started onto two lines; it stays in the menu. */
+@media (max-width: 359px) { .login { display: none; } }
 @media (prefers-reduced-motion: reduce) { .header { width: min(640px, calc(100% - 32px)); } }
