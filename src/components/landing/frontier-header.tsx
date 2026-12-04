@@ -5,11 +5,13 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { Search, Menu, X, ArrowUpRight } from "lucide-react";
 import styles from "@/app/(landing)/frontier.module.css";
+import { site } from "@/lib/site";
 
 const defaultPages = [
   { title: "Home", detail: "Frontier technology for industrial operations", href: "/" },
   { title: "Get Started", detail: "Tell us about your company", href: "/get-started" },
   { title: "Contact", detail: "Start a conversation with Pontian", href: "/contact" },
+  { title: "Client Login", detail: "Sign in to your client workspace", href: site.clientLoginUrl },
   { title: "Privacy Policy", detail: "How Pontian handles personal information", href: "/privacy" },
   { title: "Terms of Service", detail: "Website and client engagement terms", href: "/terms" },
 ];
@@ -66,6 +68,7 @@ export function FrontierHeader({ context, action, pages = defaultPages, original
           <span>Pontian{context && <span className={styles.context}>{context}</span>}</span>
         </Link>
         <nav className={styles.actions} aria-label="Primary navigation">
+          <a href={site.clientLoginUrl} className={styles.login}>Client Login</a>
           <Link href={resolvedAction.href} className={styles.start}>{resolvedAction.label}</Link>
           <div className={styles.tools}>
             <button type="button" className={styles.iconButton} aria-label="Search site" aria-haspopup="dialog" onClick={() => openPanel("search")}><Search strokeWidth={1.25} /></button>
