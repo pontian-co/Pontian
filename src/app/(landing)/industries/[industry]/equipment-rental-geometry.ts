@@ -13,23 +13,16 @@ export const ARM_Z = 0.15;
 export const BOOM_PIVOT: Vec = [0.78, 1.72];
 export const BOOM_ANCHOR: Vec = [1.28, 1.2];
 
-const BOOM_LINE: Vec[] = [[-0.25, 0], [2.75, 0.95], [5.6, 0]];
-const BOOM_WIDTHS = [0.6, 0.84, 0.46];
-const STICK_LINE: Vec[] = [[-0.62, 0.12], [0, 0], [2.85, 0]];
-const STICK_WIDTHS = [0.5, 0.52, 0.32];
+const BOOM = bend([[-0.22, 0], [2.75, 1.12], [5.78, 0]], [0.46, 0.86, 0.4], 0.62);
+const STICK = bend([[-0.72, 0.16], [0, 0], [3.02, 0]], [0.36, 0.56, 0.3], 0.6);
 const BOOM_TIP: Vec = [5.6, 0];
 // Lugs sit on the boom's lower and upper faces, where the cylinders attach.
 export const BOOM_CYLINDER_LUG: Vec = [2.0, 0.28];
-export const STICK_CYLINDER_BASE: Vec = [2.3, 1.27];
+export const STICK_CYLINDER_BASE: Vec = [2.35, 1.36];
+export const STICK_CYLINDER_LUG: Vec = [-0.6, 0.22];
+export const TOOL_CYLINDER_BASE: Vec = [0.2, 0.42];
 const STICK_TIP: Vec = [2.85, 0];
 
-// Solved so the tool rests on the ground (or on dunnage when loaded) and the
-// arm clears the tracks; see lowestPoint.
-export const POSES: Record<"display" | "parked" | "transport", Pose> = {
-  display: { boom: 0.38, stick: -1.82, tool: -0.7 },
-  parked: { boom: 0.52, stick: -2.46, tool: 1.1 },
-  transport: { boom: -0.14, stick: -2.8, tool: -0.5 },
-};
 export const TRANSPORT_DUNNAGE = 0.12;
 
 export function rotate([x, y]: Vec, angle: number): Vec {
@@ -42,7 +35,22 @@ function add(a: Vec, b: Vec): Vec {
   return [a[0] + b[0], a[1] + b[1]];
 }
 
-function beamOutline(line: Vec[], widths: number[]): Vec[] {
+// Rounds the knee of a two-part beam, the way a plate boom is rolled.
+function bend([a, knee, b]: Vec[], [w0, w1, w2]: number[], cut: number) {
+  const mix = (p: Vec, q: Vec, t: number): Vec => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+  const from = mix(knee, a, cut);
+  const to = mix(knee, b, cut);
+  const line: Vec[] = [a];
+  const widths = [w0];
+  for (let index = 0; index <= 10; index++) {
+    const t = index / 10;
+    line.push(mix(mix(from, knee, t), mix(knee, to, t), t));
+    widths.push(t < 0.5 ? w1 + (w0 - w1) * cut * (1 - t * 2) ** 1.6 : w1 + (w2 - w1) * cut * (t * 2 - 1) ** 1.6);
+  }
+  return { line: [...line, b], widths: [...widths, w2] };
+}
+
+function beamOutline({ line, widths }: { line: Vec[]; widths: number[] }): Vec[] {
   const left: Vec[] = [];
   const right: Vec[] = [];
   line.forEach((point, index) => {
@@ -60,12 +68,12 @@ function beamOutline(line: Vec[], widths: number[]): Vec[] {
   return [...left, ...right.reverse()];
 }
 
-export const BOOM_OUTLINE = beamOutline(BOOM_LINE, BOOM_WIDTHS);
-export const STICK_OUTLINE = beamOutline(STICK_LINE, STICK_WIDTHS);
+export const BOOM_OUTLINE = beamOutline(BOOM);
+export const STICK_OUTLINE = beamOutline(STICK);
 
 export const BUCKET_OUTLINE: Vec[] = [
-  [-0.12, 0.2], [0.32, 0.36], [0.86, 0.22], [1.2, -0.12], [1.3, -0.5],
-  [1.18, -0.82], [1.02, -0.78], [0.98, -0.5], [0.68, -0.3], [0.24, -0.22], [-0.1, -0.12],
+  [-0.08, 0.2], [0.34, 0.4], [0.8, 0.39], [1.18, 0.17], [1.39, -0.22], [1.42, -0.66],
+  [1.32, -1.08], [1.2, -0.84], [0.72, -0.5], [0.22, -0.2], [-0.12, -0.1],
 ];
 
 export const BREAKER_PARTS = {
@@ -108,7 +116,26 @@ export type ArmFrame = {
   toolPivot: Vec;
   toolAngle: number;
   cylinders: { boom: [Vec, Vec]; stick: [Vec, Vec]; tool: [Vec, Vec] };
+  // Where the rocker on the stick and the link to the tool meet the tool cylinder.
+  rockerPivot: Vec;
+  linkPin: Vec;
 };
+
+const ROCKER_PIVOT: Vec = [2.36, 0.02];
+export const ROCKER = 0.56;
+export const LINK = 0.54;
+// The second pin on every tool; the link pushes on it to curl or dump.
+export const LINK_PIN: Vec = [0.02, 0.3];
+
+// The rocker and link are stiff bars, so their shared pin sits where both lengths agree.
+function meet(a: Vec, b: Vec, fromA: number, fromB: number): Vec {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const gap = Math.hypot(dx, dy);
+  const along = (fromA * fromA - fromB * fromB + gap * gap) / (2 * gap);
+  const off = Math.sqrt(Math.max(0, fromA * fromA - along * along));
+  return [a[0] + (dx * along - dy * off) / gap, a[1] + (dy * along + dx * off) / gap];
+}
 
 export function armFrame(pose: Pose): ArmFrame {
   const boomAngle = pose.boom;
@@ -118,6 +145,8 @@ export function armFrame(pose: Pose): ArmFrame {
   const stickPivot = onBoom(BOOM_TIP);
   const onStick = (point: Vec) => add(stickPivot, rotate(point, stickAngle));
   const toolPivot = onStick(STICK_TIP);
+  const rockerPivot = onStick(ROCKER_PIVOT);
+  const linkPin = add(toolPivot, rotate(LINK_PIN, toolAngle));
   return {
     boomAngle,
     stickPivot,
@@ -126,21 +155,44 @@ export function armFrame(pose: Pose): ArmFrame {
     toolAngle,
     cylinders: {
       boom: [BOOM_ANCHOR, onBoom(BOOM_CYLINDER_LUG)],
-      stick: [onBoom(STICK_CYLINDER_BASE), onStick([-0.6, 0.2])],
-      tool: [onStick([0.25, 0.36]), onStick([2.55, 0.3])],
+      stick: [onBoom(STICK_CYLINDER_BASE), onStick(STICK_CYLINDER_LUG)],
+      tool: [onStick(TOOL_CYLINDER_BASE), meet(rockerPivot, linkPin, ROCKER, LINK)],
     },
+    rockerPivot,
+    linkPin,
   };
 }
 
-export function toolOutline(tool: Tool, frame: ArmFrame): Vec[] {
-  const local: Vec[] = tool === "bucket"
+// Boom and stick angles that put the tool pin at a point, with the tool held at an angle.
+export function reachTo(pivot: Vec, toolAngle: number): Pose {
+  const dx = pivot[0] - BOOM_PIVOT[0];
+  const dy = pivot[1] - BOOM_PIVOT[1];
+  const upper = BOOM_TIP[0];
+  const fore = STICK_TIP[0];
+  const gap = Math.min(upper + fore - 0.01, Math.max(upper - fore + 0.01, Math.hypot(dx, dy)));
+  const boom = Math.atan2(dy, dx) + Math.acos((upper * upper + gap * gap - fore * fore) / (2 * upper * gap));
+  const stick = -(Math.PI - Math.acos((upper * upper + fore * fore - gap * gap) / (2 * upper * fore)));
+  const tool = toolAngle - boom - stick;
+  return { boom, stick, tool: Math.atan2(Math.sin(tool), Math.cos(tool)) };
+}
+
+// The same, with the tool just touching a surface below it.
+export function restOn(tool: Tool, x: number, toolAngle: number, surface = 0): Pose {
+  return reachTo([x, surface - lowestPoint(toolShape(tool).map((point) => rotate(point, toolAngle)))], toolAngle);
+}
+
+function toolShape(tool: Tool): Vec[] {
+  return tool === "bucket"
     ? BUCKET_OUTLINE
     : [
         [BREAKER_PARTS.bracket.x0, -0.3], [BREAKER_PARTS.bracket.x1, -0.3], [BREAKER_PARTS.body.x0, -0.24], [BREAKER_PARTS.body.x1, -0.24],
         [BREAKER_PARTS.chisel.x0, -0.075], [BREAKER_PARTS.chisel.x1, 0], [BREAKER_PARTS.chisel.x0, 0.075], [BREAKER_PARTS.body.x1, 0.24],
         [BREAKER_PARTS.body.x0, 0.24], [BREAKER_PARTS.bracket.x1, 0.3], [BREAKER_PARTS.bracket.x0, 0.3],
       ];
-  return local.map((point) => add(frame.toolPivot, rotate(point, frame.toolAngle)));
+}
+
+export function toolOutline(tool: Tool, frame: ArmFrame): Vec[] {
+  return toolShape(tool).map((point) => add(frame.toolPivot, rotate(point, frame.toolAngle)));
 }
 
 export function onBoom(frame: ArmFrame, point: Vec): Vec {
@@ -151,10 +203,8 @@ export function onStick(frame: ArmFrame, point: Vec): Vec {
   return add(frame.stickPivot, rotate(point, frame.stickAngle));
 }
 
-// Points riding just above the upper face of the boom and the outer face of
-// the stick, used to route hydraulic hoses without passing through steel.
-export const BOOM_HOSE_PATH: Vec[] = beamOutline(BOOM_LINE, BOOM_WIDTHS.map((width) => width + 0.12)).slice(0, BOOM_LINE.length);
-export const STICK_HOSE_PATH: Vec[] = beamOutline(STICK_LINE, STICK_WIDTHS.map((width) => width + 0.1)).slice(0, STICK_LINE.length);
+// The boom's upper face, pushed out so hydraulic lines ride on the steel.
+export const BOOM_HOSE_PATH = beamOutline({ line: BOOM.line, widths: BOOM.widths.map((width) => width + 0.09) }).slice(0, BOOM.line.length);
 
 export function placeOnArm(outline: Vec[], pivot: Vec, angle: number): Vec[] {
   return outline.map((point) => add(pivot, rotate(point, angle)));
@@ -167,3 +217,10 @@ export function boxOutline(box: Box): Vec[] {
 export function lowestPoint(points: Vec[]) {
   return points.reduce((low, point) => Math.min(low, point[1]), Infinity);
 }
+
+// Solved so the tool rests on the ground, or on dunnage when loaded.
+export const POSES: Record<"display" | "parked" | "transport", Pose> = {
+  display: restOn("bucket", 6.3, -1.95),
+  parked: restOn("breaker", 4.6, -0.84),
+  transport: restOn("bucket", 3.95, -2.75, TRANSPORT_DUNNAGE),
+};

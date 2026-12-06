@@ -54,19 +54,19 @@ function useViewportPresence<T extends HTMLElement>() {
   return { ref, near, visible };
 }
 
-type SceneInput = SceneProps extends infer P ? (P extends unknown ? Omit<P, "onReady" | "active"> : never) : never;
+type SceneInput = SceneProps extends infer P ? (P extends unknown ? Omit<P, "onReady" | "active" | "instant"> : never) : never;
 
-// The drawing paints first and stays for reduced motion or no WebGL.
+// The drawing paints first and stays when WebGL is unavailable.
 function SceneView({ scene, fallback, label, className = "" }: { scene: SceneInput; fallback: ReactNode; label: string; className?: string }) {
-  const reduced = useReducedMotion();
+  const instant = useReducedMotion();
   const webgl = useSyncExternalStore(noSubscription, detectWebGL, () => false);
   const { ref, near, visible } = useViewportPresence<HTMLDivElement>();
   const [ready, setReady] = useState(false);
-  const live = near && webgl && !reduced;
+  const live = near && webgl;
   return (
     <div ref={ref} className={`${styles.viewport} ${className}`} role="img" aria-label={label}>
       {!(live && ready) && <div className={styles.fallback}>{fallback}</div>}
-      {live && <DesignScene {...(scene as SceneProps)} active={visible} onReady={() => setReady(true)} />}
+      {live && <DesignScene {...(scene as SceneProps)} active={visible} instant={instant} onReady={() => setReady(true)} />}
     </div>
   );
 }

@@ -8,7 +8,7 @@ import { Choice, Example } from "./logistics-visuals";
 import { InteractionCue } from "./interaction-cue";
 import { formatKg, formatSize, loadStops, operation, places, shipments, totalWeight } from "./logistics-data";
 import { blockersAt, blockingKeys, CARGO, items, laneY, loadLayout, loadSceneItems, ROWS, rowX, viewLabels, type ArrangementId, type FloorMark, type Placement, type SceneItem, type SceneLayout, type SceneTone, type ViewId } from "./logistics-load-plan";
-import type { SceneChip } from "./logistics-load-scene";
+import type { Arrival, SceneChip } from "./logistics-load-scene";
 
 const LoadScene = dynamic(() => import("./logistics-load-scene"), { ssr: false });
 
@@ -54,10 +54,11 @@ const sceneTone: Record<string, string> = { "KV-2041": "#e6e4df", "KV-2042": "#c
 function PlanView({ items: sceneItems, placements, tones, marks, onSelect }: { items: SceneItem[]; placements: Record<string, Placement>; tones: Record<string, SceneTone>; marks: FloorMark[]; onSelect: (shipment: string) => void }) {
   const scale = 56;
   const toX = (x: number) => (x + 2.5) * scale;
-  const toY = (y: number) => (y + 2.9) * scale;
+  const toY = (y: number) => (y + 2.1) * scale;
+  const dockNear = Math.max(3.75, ...Object.values(placements).map((place) => place.y + 1.35));
   return (
-    <svg viewBox={`0 0 ${(14.6 * scale).toFixed(0)} ${(8.3 * scale).toFixed(0)}`} className={styles.planView} role="img" aria-label="Plan view of Vehicle B’s cargo floor and the dock behind it.">
-      <rect x={toX(CARGO.length + 0.12)} y={toY(-1.6)} width={5.28 * scale} height={(CARGO.width + 3.2) * scale} className={styles.planDock} />
+    <svg viewBox={`0 0 ${(14.6 * scale).toFixed(0)} ${(8.5 * scale).toFixed(0)}`} className={styles.planView} role="img" aria-label="Plan view of Vehicle B’s cargo floor and the dock behind it.">
+      <rect x={toX(CARGO.length + 0.12)} y={toY(-1.6)} width={5.28 * scale} height={(dockNear + 1.6) * scale} className={styles.planDock} />
       <rect x={toX(-2.25)} y={toY(-0.04)} width={2.1 * scale} height={(CARGO.width + 0.08) * scale} className={styles.planCab} />
       <rect x={toX(0)} y={toY(0)} width={CARGO.length * scale} height={CARGO.width * scale} className={styles.planBody} />
       {Array.from({ length: ROWS * 2 }, (_, index) => {
@@ -79,7 +80,7 @@ function PlanView({ items: sceneItems, placements, tones, marks, onSelect }: { i
   );
 }
 
-export function CargoView({ items: sceneItems, layout, tones, anchor, marks, chip, label, onSelect, cameras = true, initialView = "angle", onModel }: {
+export function CargoView({ items: sceneItems, layout, tones, anchor, marks, chip, label, onSelect, cameras = true, initialView = "angle", arrival = "backing", onModel }: {
   items: SceneItem[];
   layout: SceneLayout;
   tones: Record<string, SceneTone>;
@@ -90,6 +91,7 @@ export function CargoView({ items: sceneItems, layout, tones, anchor, marks, chi
   onSelect: (shipment: string) => void;
   cameras?: boolean;
   initialView?: ViewId;
+  arrival?: Arrival;
   onModel?: (live: boolean) => void;
 }) {
   const reducedMotion = useReducedMotion();
@@ -118,6 +120,7 @@ export function CargoView({ items: sceneItems, layout, tones, anchor, marks, chi
             anchor={anchor}
             marks={marks}
             view={view}
+            arrival={arrival}
             active={visible}
             reducedMotion={reducedMotion}
             chip={chip}
@@ -174,7 +177,8 @@ export function LoadPlan() {
   const selectedBlockers = blockersAt(arrangement, selectedStop);
   const blocking = new Set(blockingKeys(arrangement, selectedStop));
   const tones = Object.fromEntries(items.map((item) => [item.key, item.shipment === selected ? "selected" : blocking.has(item.key) ? "blocking" : "none"])) as Record<string, SceneTone>;
-  const anchor = items.filter((item) => item.shipment === selected && !layout.placements[item.key].gone).sort((a, b) => layout.placements[b.key].x - layout.placements[a.key].x)[0]?.key ?? null;
+  // The chip points at a pallet in the near lane where it can, because the far lane is often hidden.
+  const anchor = items.filter((item) => item.shipment === selected && !layout.placements[item.key].gone).sort((a, b) => layout.placements[b.key].y - layout.placements[a.key].y || layout.placements[b.key].x - layout.placements[a.key].x)[0]?.key ?? null;
   const marks: FloorMark[] = selectedBlockers === 0 && step < selectedStop
     ? items.filter((item) => item.shipment === selected && !layout.placements[item.key].staged).flatMap((item) => {
       const point = layout.placements[item.key];

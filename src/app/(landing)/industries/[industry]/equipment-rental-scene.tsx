@@ -1,901 +1,89 @@
 "use client";
 
-import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
-import { useEffect, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
 import * as THREE from "three";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import styles from "./equipment-rental.module.css";
+import { ARM_Z, POSES, TRANSPORT_DUNNAGE, reachTo } from "./equipment-rental-geometry";
+import { BREAKER, EX014, EX027, METER_AT_HANDOFF, METER_AT_RETURN, TRANSPORT } from "./equipment-rental-fleet";
 import {
-  ARM_Z, BOOM_CYLINDER_LUG, BOOM_HOSE_PATH, BOOM_OUTLINE, BOOM_PIVOT, BUCKET_OUTLINE, CAB_OUTLINE, CAB_Z, COUNTERWEIGHT_OUTLINE, HOUSE, POSES,
-  STICK_CYLINDER_BASE, STICK_HOSE_PATH, STICK_OUTLINE, TRACK, TRANSPORT_DUNNAGE, armFrame, lowestPoint, onBoom, onStick, toolOutline,
-  type Box, type Pose, type Tool, type Vec,
-} from "./equipment-rental-geometry";
-import { BREAKER, EX014, EX027, TRANSPORT } from "./equipment-rental-fleet";
+  Breaker, Excavator, M, METER_AT, Part, createMachine, driveArm, driveTo, heldTool, pickHandlers, placementOf, rbox, rod, toWorld, toolPoint,
+  type ArmGoal, type Machine, type Place, type Placement, type Selection,
+} from "./equipment-rental-machine";
+import { BOULDER_TOP, BayFill, BayLine, Boulder, DECK_Y, Fence, Gate, GhostTruck, LowLoader, Quarry, Road, RockSpray, SECTION, Shed, TRUCK, YardSlab, type QuarryArea, type Truck } from "./equipment-rental-site";
+import { Finish, StageFloor, Studio, TileCamera, advance, beat, clamp01, easeInOut, easeOut, moveCamera, useEntrance, useFinish, useSpring, useStory, type CameraMove, type CameraPose, type Point, type Spring, type TileProps } from "./stage";
 
-export type MatchFocus = "attachment" | "capability" | "transport" | "availability" | "inspection";
+export type MatchFocus = "attachment" | "capability" | "availability";
 export type DeliveryFocus = "overview" | "machine" | "attachment" | "transport" | "site";
 export type RentalFocus = "ex014" | "ex027" | "both";
 export type ReturnArea = "overall" | "sidePanel" | "attachment" | "undercarriage" | "meter";
 export type MachineId = typeof EX014 | typeof EX027;
 
-export type SceneProps = { onReady: () => void; active: boolean } & (
+export type SceneProps = { onReady: () => void; active: boolean; instant: boolean } & (
   | { kind: "match"; focus: MatchFocus; machine: MachineId; documented: boolean; onPick: (machine: MachineId, focus?: MatchFocus) => void }
   | { kind: "delivery"; focus: DeliveryFocus; transport: boolean; site: boolean; onPick: (focus: DeliveryFocus) => void }
   | { kind: "rental"; focus: RentalFocus; conflict: boolean; onPick: (focus: RentalFocus) => void }
   | { kind: "return"; area: ReturnArea; stage: number; stacked: boolean }
 );
 
-/* Shared conventions: yellow tint plus ink edges for selection, blue for
-   proposed or OK, red for blocked, white HTML chips with an ink leader. */
+/* Shared conventions: yellow for selection, blue for proposed or OK, red for
+   blocked, white HTML chips with an ink leader. */
 
 const INK = "#17191a";
-const SELECT = "#fed603";
 const OK = "#007dfe";
 const BLOCKED = "#f51625";
-const GROUND = "#f5f5f2";
 
-const physical = (color: string, roughness: number, extra: THREE.MeshPhysicalMaterialParameters = {}) => new THREE.MeshPhysicalMaterial({ color, roughness, metalness: 0, ...extra });
-const standard = (color: string, roughness: number, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+type Progress = RefObject<number>;
 
-const M = {
-  paint: physical("#b9bbb8", 0.46, { clearcoat: 0.3, clearcoatRoughness: 0.5, envMapIntensity: 0.55 }),
-  paintShade: physical("#9c9e9c", 0.5, { clearcoat: 0.2, clearcoatRoughness: 0.55, envMapIntensity: 0.55 }),
-  graphite: standard("#3c3f41", 0.6, 0.25),
-  track: standard("#2c2e30", 0.74, 0.35),
-  steel: standard("#83878a", 0.42, 0.6),
-  darkSteel: standard("#4d5154", 0.48, 0.55),
-  chrome: standard("#e7e9ea", 0.16, 1),
-  rubber: standard("#1c1e1f", 0.7),
-  glass: physical("#2b3943", 0.06, { transparent: true, opacity: 0.5, envMapIntensity: 1.4 }),
-  interior: standard("#222426", 0.82),
-  lens: standard("#5b5e60", 0.28, 0.2),
-  timber: standard("#a08d6d", 0.9),
-  pad: standard("#e3e3df", 0.95),
-  quarryFloor: standard("#e6e2da", 0.96),
-  rock: standard("#c4bfb4", 0.94),
-  rockDark: standard("#a39d90", 0.9),
-  ghost: physical("#dfe3e8", 0.6, { transparent: true, opacity: 0.32, depthWrite: false }),
-};
-type MaterialKey = keyof typeof M;
+/* Timelines: a clock that walks to its goal, forward or back, so every story
+   beat is a function of one number and can be interrupted anywhere. */
 
-const tintCache = new Map<THREE.Material, THREE.Material>();
-function tinted(material: THREE.Material) {
-  const cached = tintCache.get(material);
-  if (cached) return cached;
-  const copy = (material as THREE.MeshStandardMaterial).clone();
-  // Large painted bodies take a lighter tint so a selected machine reads as
-  // highlighted, not repainted in a manufacturer-like yellow.
-  const strength = material === M.paint || material === M.paintShade ? 0.38 : 0.72;
-  copy.color.lerp(new THREE.Color(SELECT), strength);
-  tintCache.set(material, copy);
-  return copy;
+const frameTime = (delta: number) => Math.min(delta, 1 / 30);
+
+function useTimeline(goal: number, instant: boolean, after: Progress, longest = Infinity) {
+  const clock = useRef(instant ? goal : 0);
+  const invalidate = useThree((state) => state.invalidate);
+  useEffect(() => { invalidate(); }, [goal, invalidate]);
+  useFrame((state, delta) => {
+    if (instant) { clock.current = goal; return; }
+    if (after.current < 1 || clock.current === goal) return;
+    const left = Math.abs(goal - clock.current);
+    // Going back is brisk, and skipping a step ahead doesn't make anyone wait twice as long.
+    const rate = goal < clock.current ? 2.2 : 1 + clamp01((left - longest) / 3) * 0.8;
+    const step = Math.min(left, frameTime(delta) * rate);
+    clock.current += goal > clock.current ? step : -step;
+    state.invalidate();
+  }, -2);
+  return clock;
 }
 
-const EDGE_INK = new THREE.LineBasicMaterial({ color: INK, transparent: true, opacity: 0.85 });
-const EDGE_GHOST = new THREE.LineBasicMaterial({ color: INK, transparent: true, opacity: 0.3 });
-const edgeCache = new WeakMap<THREE.BufferGeometry, THREE.EdgesGeometry>();
-function edgesOf(geometry: THREE.BufferGeometry) {
-  let edges = edgeCache.get(geometry);
-  if (!edges) {
-    edges = new THREE.EdgesGeometry(geometry, 32);
-    edgeCache.set(geometry, edges);
-  }
-  return edges;
+type Key = [seconds: number, pose: ArmGoal];
+const arm = (pose: { boom: number; stick: number; tool: number }, swing = 0): ArmGoal => ({ ...pose, swing });
+const mixGoal = (a: ArmGoal, b: ArmGoal, t: number): ArmGoal => ({
+  boom: a.boom + (b.boom - a.boom) * t, stick: a.stick + (b.stick - a.stick) * t, tool: a.tool + (b.tool - a.tool) * t, swing: a.swing + (b.swing - a.swing) * t,
+});
+
+// Straight lines between keys; the arm's own springs round them off.
+function poseAt(keys: Key[], seconds: number): ArmGoal {
+  const next = keys.findIndex(([at]) => at > seconds);
+  if (next === 0) return keys[0][1];
+  if (next < 0) return keys[keys.length - 1][1];
+  return mixGoal(keys[next - 1][1], keys[next][1], beat(seconds, keys[next - 1][0], keys[next][0]));
 }
 
-/* Geometry helpers */
+const near = (a: Placement, b: Placement) => Math.hypot(a.x - b.x, a.y - b.y) + Math.abs(a.swing - b.swing) * a.x < 0.03 && Math.abs(a.angle - b.angle) < 0.03;
 
-function rbox(x: Vec, y: Vec, z: Vec, radius = 0.03) {
-  const width = x[1] - x[0];
-  const height = y[1] - y[0];
-  const depth = z[1] - z[0];
-  const r = Math.min(radius, width / 2.2, height / 2.2, depth / 2.2);
-  return new RoundedBoxGeometry(width, height, depth, 2, r).translate((x[0] + x[1]) / 2, (y[0] + y[1]) / 2, (z[0] + z[1]) / 2);
-}
-const fromBox = (box: Box, radius?: number) => rbox(box.x, box.y, box.z, radius);
+// Unfolding from how it travels: boom up, stick out, then the tool down to the ground.
+const UNFOLD: Key[] = [[0.1, arm(POSES.transport)], [0.75, arm({ boom: 0.5, stick: -2.25, tool: -0.55 })], [1.55, arm(POSES.display)]];
 
-function extrude(outline: Vec[], z0: number, z1: number, bevel = 0.025) {
-  const shape = new THREE.Shape(outline.map(([x, y]) => new THREE.Vector2(x, y)));
-  const geometry = new THREE.ExtrudeGeometry(shape, { depth: z1 - z0 - bevel * 2, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2, curveSegments: 10 });
-  geometry.translate(0, 0, z0 + bevel);
-  return geometry;
-}
-
-function cylinder(radius: number, length: number, axis: "x" | "y" | "z", center: [number, number, number], segments = 24, radiusEnd = radius) {
-  const geometry = new THREE.CylinderGeometry(radiusEnd, radius, length, segments);
-  if (axis === "x") geometry.rotateZ(-Math.PI / 2);
-  if (axis === "z") geometry.rotateX(Math.PI / 2);
-  return geometry.translate(...center);
-}
-
-function between(a: Vec, b: Vec, z: number, radius: number, segments = 18) {
-  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-  const geometry = new THREE.CylinderGeometry(radius, radius, length, segments);
-  geometry.rotateZ(Math.atan2(b[1] - a[1], b[0] - a[0]) - Math.PI / 2);
-  return geometry.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, z);
-}
-
-function plate(a: Vec, b: Vec, z: number, width: number, thickness: number) {
-  const length = Math.hypot(b[0] - a[0], b[1] - a[1]) + width;
-  const geometry = new RoundedBoxGeometry(length, width, thickness, 2, Math.min(width, thickness) / 2.4);
-  geometry.rotateZ(Math.atan2(b[1] - a[1], b[0] - a[0]));
-  return geometry.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, z);
-}
-
-function merge(parts: THREE.BufferGeometry[]) {
-  const prepared = parts.map((part) => (part.index ? part.toNonIndexed() : part));
-  prepared.forEach((part) => { if (!part.attributes.uv) part.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(part.attributes.position.count * 2), 2)); });
-  return mergeGeometries(prepared) ?? new THREE.BufferGeometry();
-}
-
-/* Undercarriage: links follow an inset track loop so the shoes wrap the idler
-   and sprocket instead of floating outside them. */
-
-const SHOE = { pitch: 0.207, length: 0.17, thickness: 0.08, grouser: 0.05 };
-
-function trackLoop(center: number) {
-  const r = TRACK.height / 2 - SHOE.thickness / 2;
-  const reach = TRACK.length / 2 - TRACK.height / 2;
-  const straight = reach * 2;
-  const arc = Math.PI * r;
-  const perimeter = straight * 2 + arc * 2;
-  const count = Math.round(perimeter / SHOE.pitch);
-  const shoes: THREE.BufferGeometry[] = [];
-  for (let index = 0; index < count; index++) {
-    const s = (index / count) * perimeter;
-    let point: Vec;
-    let normal: Vec;
-    if (s < straight) {
-      point = [reach - s, SHOE.thickness / 2];
-      normal = [0, -1];
-    } else if (s < straight + arc) {
-      const angle = -Math.PI / 2 - (s - straight) / r;
-      point = [-reach + Math.cos(angle) * r, TRACK.height / 2 + Math.sin(angle) * r];
-      normal = [Math.cos(angle), Math.sin(angle)];
-    } else if (s < straight * 2 + arc) {
-      point = [-reach + (s - straight - arc), TRACK.height - SHOE.thickness / 2];
-      normal = [0, 1];
-    } else {
-      const angle = Math.PI / 2 - (s - straight * 2 - arc) / r;
-      point = [reach + Math.cos(angle) * r, TRACK.height / 2 + Math.sin(angle) * r];
-      normal = [Math.cos(angle), Math.sin(angle)];
-    }
-    const shoe = new THREE.BoxGeometry(SHOE.length, SHOE.thickness, TRACK.width);
-    const grouser = new THREE.BoxGeometry(0.035, SHOE.grouser, TRACK.width).translate(0.03, -(SHOE.thickness + SHOE.grouser) / 2 + 0.01, 0);
-    const link = merge([shoe, grouser]);
-    link.rotateZ(Math.atan2(normal[0], -normal[1]));
-    link.translate(point[0], point[1], center);
-    shoes.push(link);
-  }
-  return merge(shoes);
-}
-
-function sprocket(x: number, center: number, side: number) {
-  const parts: THREE.BufferGeometry[] = [cylinder(0.3, 0.3, "z", [x, TRACK.height / 2, center], 28)];
-  for (let tooth = 0; tooth < 13; tooth++) {
-    const angle = (tooth / 13) * Math.PI * 2;
-    parts.push(new THREE.BoxGeometry(0.07, 0.07, 0.26).translate(0.31, 0, 0).rotateZ(angle).translate(x, TRACK.height / 2, center));
-  }
-  parts.push(cylinder(0.17, 0.42, "z", [x, TRACK.height / 2, center], 24));
-  parts.push(cylinder(0.25, 0.1, "z", [x, TRACK.height / 2, center + side * 0.24], 24));
-  for (let bolt = 0; bolt < 8; bolt++) {
-    const angle = (bolt / 8) * Math.PI * 2;
-    parts.push(cylinder(0.018, 0.03, "z", [x + Math.cos(angle) * 0.19, TRACK.height / 2 + Math.sin(angle) * 0.19, center + side * 0.3], 8));
-  }
-  return merge(parts);
-}
-
-function undercarriage() {
-  const half = TRACK.gauge / 2;
-  const reach = TRACK.length / 2 - TRACK.height / 2;
-  const frames: THREE.BufferGeometry[] = [rbox([-1.1, 1.1], [0.42, 0.86], [-0.76, 0.76], 0.05)];
-  const rollers: THREE.BufferGeometry[] = [];
-  const shoes: THREE.BufferGeometry[] = [];
-  const wheels: THREE.BufferGeometry[] = [];
-  ([1, -1] as const).forEach((side) => {
-    const center = side * half;
-    shoes.push(trackLoop(center));
-    frames.push(rbox([-1.62, 1.62], [0.31, 0.6], [center - 0.22, center + 0.22], 0.05));
-    frames.push(rbox([-0.5, 0.5], [0.46, 0.7], [side * 0.7, side * (half - 0.15)].sort((a, b) => a - b) as Vec, 0.04));
-    [-1.35, -0.8, -0.27, 0.27, 0.8, 1.35].forEach((x) => {
-      rollers.push(cylinder(0.11, 0.4, "z", [x, SHOE.thickness + 0.11, center], 18));
-      rollers.push(cylinder(0.05, 0.48, "z", [x, SHOE.thickness + 0.11, center], 10));
-    });
-    [-0.65, 0.65].forEach((x) => rollers.push(cylinder(0.075, 0.3, "z", [x, TRACK.height - SHOE.thickness - 0.075, center], 16)));
-    wheels.push(cylinder(0.34, 0.42, "z", [reach, TRACK.height / 2, center], 30));
-    wheels.push(cylinder(0.12, 0.5, "z", [reach, TRACK.height / 2, center], 16));
-    wheels.push(sprocket(-reach, center, side));
-  });
-  return { shoes: merge(shoes), frames: merge(frames), rollers: merge(rollers), wheels: merge(wheels), swing: cylinder(1.02, 0.12, "y", [0, 0.92, 0], 40) };
-}
-
-function louvers(x: Vec, y: Vec, z: number, count: number, axis: "vertical" | "horizontal", facing: 1 | -1 = 1) {
-  const parts: THREE.BufferGeometry[] = [];
-  for (let index = 0; index < count; index++) {
-    const t = (index + 0.5) / count;
-    if (axis === "horizontal") parts.push(rbox([x[0], x[1]], [y[0] + (y[1] - y[0]) * t - 0.012, y[0] + (y[1] - y[0]) * t + 0.012], [z, z + facing * 0.02].sort((a, b) => a - b) as Vec, 0.008));
-    else parts.push(rbox([x[0] + (x[1] - x[0]) * t - 0.012, x[0] + (x[1] - x[0]) * t + 0.012], [y[0], y[1]], [z, z + facing * 0.02].sort((a, b) => a - b) as Vec, 0.008));
-  }
-  return merge(parts);
-}
-
-function fasteners(points: [number, number, number][], axis: "x" | "y" | "z") {
-  return merge(points.map((point) => cylinder(0.016, 0.02, axis, point, 8)));
-}
-
-function house() {
-  const sp = HOUSE.sidePanel;
-  const glassSide: Vec[] = [[0.06, 1.98], [1.17, 1.98], [1.06, 2.86], [0.06, 2.86]];
-  const frameSide: Vec[] = [[0.02, 1.94], [1.21, 1.94], [1.09, 2.9], [0.02, 2.9]];
-  const frontAngle = Math.atan2(2.98 - 2.12, 1.12 - 1.32);
-  const frontGlass = new THREE.BoxGeometry(0.02, 0.74, CAB_Z[1] - CAB_Z[0] - 0.18).rotateZ(frontAngle - Math.PI / 2).translate(1.25, 2.54, (CAB_Z[0] + CAB_Z[1]) / 2);
-  return {
-    deck: fromBox(HOUSE.deck, 0.04),
-    hood: fromBox(HOUSE.hood, 0.06),
-    hoodGrille: merge([
-      rbox([-1.08, -0.32], [2.195, 2.205], [-0.05, 1.0], 0.004),
-      rbox([-1.08, -0.36], [1.34, 1.78], [1.198, 1.206], 0.004),
-    ]),
-    hoodLouvers: merge([
-      louvers([-1.04, -0.36], [2.2, 2.2], 0, 1, "vertical"),
-      ...Array.from({ length: 8 }, (_, index) => rbox([-1.04 + index * 0.09, -0.99 + index * 0.09], [2.2, 2.222], [0, 0.95], 0.008)),
-      louvers([-1.04, -0.4], [1.38, 1.74], 1.206, 7, "horizontal"),
-    ]),
-    hoodFasteners: fasteners([[-1.16, 1.22, 1.205], [-0.2, 1.22, 1.205], [-1.16, 2.12, 1.205], [-0.2, 2.12, 1.205]], "z"),
-    counterweight: extrude(COUNTERWEIGHT_OUTLINE, -1.25, 1.25, 0.05),
-    counterweightTrim: merge([
-      rbox([-1.97, -1.94], [1.83, 1.86], [-1.18, 1.18], 0.008),
-      rbox([-1.97, -1.94], [1.36, 1.39], [-1.18, 1.18], 0.008),
-    ]),
-    tailLights: merge([rbox([-1.98, -1.94], [1.5, 1.64], [0.96, 1.14], 0.012), rbox([-1.98, -1.94], [1.5, 1.64], [-1.14, -0.96], 0.012)]),
-    liftingEyes: merge([-0.85, 0.85].map((z) => new THREE.TorusGeometry(0.07, 0.022, 10, 20).translate(-1.48, 2.24, z))),
-    exhaust: merge([cylinder(0.055, 0.42, "y", [-0.78, 2.41, 0.78], 18), cylinder(0.07, 0.04, "y", [-0.78, 2.63, 0.78], 18)]),
-    intake: merge([cylinder(0.075, 0.18, "y", [-0.38, 2.29, 0.42], 18), cylinder(0.09, 0.06, "y", [-0.38, 2.41, 0.42], 18)]),
-    compartment: fromBox(HOUSE.compartment, 0.05),
-    sidePanel: rbox(sp.x, sp.y, sp.z, 0.012),
-    sidePanelHardware: merge([
-      rbox([0.02, 0.1], [1.5, 1.62], [1.275, 1.292], 0.008),
-      cylinder(0.018, 0.12, "y", [1.135, 1.36, 1.278], 10),
-      cylinder(0.018, 0.12, "y", [1.135, 1.73, 1.278], 10),
-      fasteners([[0.03, 1.25, 1.282], [1.08, 1.25, 1.282], [0.03, 1.84, 1.282], [1.08, 1.84, 1.282]], "z"),
-    ]),
-    sidePanelLouvers: louvers([0.16, 0.42], [1.66, 1.82], 1.275, 5, "vertical"),
-    rails: merge([
-      cylinder(0.022, 0.5, "y", [-0.04, 2.2, 1.19], 10),
-      cylinder(0.022, 0.5, "y", [1.14, 2.2, 1.19], 10),
-      cylinder(0.022, 1.2, "x", [0.55, 2.45, 1.19], 10),
-      cylinder(0.022, 0.32, "y", [-1.15, 2.36, 1.14], 10),
-      cylinder(0.022, 0.32, "y", [-0.22, 2.36, 1.14], 10),
-      cylinder(0.022, 0.95, "x", [-0.685, 2.52, 1.14], 10),
-    ]),
-    step: merge([rbox([1.25, 1.42], [0.98, 1.02], [0.72, 1.18], 0.01), rbox([0.6, 1.0], [0.78, 0.81], [1.3, 1.42], 0.008)]),
-    cab: extrude(CAB_OUTLINE, CAB_Z[0], CAB_Z[1], 0.035),
-    cabRoof: rbox([-0.16, 1.18], [2.98, 3.03], [CAB_Z[0] - 0.03, CAB_Z[1] + 0.03], 0.02),
-    windowFrames: merge([
-      extrude(frameSide, CAB_Z[0] - 0.008, CAB_Z[0] - 0.002, 0),
-      extrude(frameSide, CAB_Z[1] + 0.002, CAB_Z[1] + 0.008, 0),
-      rbox([-0.106, -0.1], [2.2, 2.86], [CAB_Z[0] + 0.06, CAB_Z[1] - 0.06], 0.002),
-      rbox([0.72, 0.735], [1.24, 1.92], [CAB_Z[0] - 0.008, CAB_Z[0] - 0.002], 0.002),
-    ]),
-    glass: merge([
-      extrude(glassSide, CAB_Z[0] - 0.016, CAB_Z[0] - 0.009, 0),
-      extrude(glassSide, CAB_Z[1] + 0.009, CAB_Z[1] + 0.016, 0),
-      frontGlass,
-      rbox([-0.114, -0.107], [2.24, 2.82], [CAB_Z[0] + 0.1, CAB_Z[1] - 0.1], 0.002),
-    ]),
-    cabInterior: merge([
-      rbox([0.18, 0.62], [1.4, 1.62], [-0.98, -0.56], 0.04),
-      rbox([0.12, 0.26], [1.6, 2.28], [-0.96, -0.58], 0.04),
-      rbox([0.82, 1.14], [1.4, 1.76], [-0.6, -0.36], 0.03),
-    ]),
-    meter: rbox([0.96, 1.12], [1.77, 1.92], [-0.53, -0.38], 0.01),
-    mirror: merge([
-      cylinder(0.014, 0.42, "y", [1.3, 2.18, -1.3], 8),
-      rbox([1.26, 1.34], [2.32, 2.52], [-1.42, -1.3], 0.012),
-    ]),
-    handle: rbox([0.6, 0.66], [1.66, 1.7], [CAB_Z[0] - 0.03, CAB_Z[0] - 0.004], 0.008),
-    wiper: new THREE.BoxGeometry(0.01, 0.55, 0.018).rotateZ(frontAngle - Math.PI / 2 + 0.12).translate(1.27, 2.42, -0.6),
-  };
-}
-
-function boom() {
-  return {
-    beam: extrude(BOOM_OUTLINE, ARM_Z - 0.25, ARM_Z + 0.25, 0.035),
-    bosses: merge([
-      cylinder(0.17, 0.62, "z", [0, 0, ARM_Z], 26),
-      cylinder(0.15, 0.6, "z", [5.6, 0, ARM_Z], 24),
-      cylinder(0.11, 0.86, "z", [BOOM_CYLINDER_LUG[0], BOOM_CYLINDER_LUG[1], ARM_Z], 20),
-      cylinder(0.1, 0.34, "z", [STICK_CYLINDER_BASE[0], STICK_CYLINDER_BASE[1], ARM_Z], 20),
-    ]),
-    foot: merge([cylinder(0.12, 0.7, "z", [BOOM_PIVOT[0], BOOM_PIVOT[1], ARM_Z], 20), rbox([0.5, 1.05], [1.14, 1.62], [ARM_Z - 0.36, ARM_Z + 0.36], 0.04)]),
-  };
-}
-
-function stick() {
-  return {
-    beam: extrude(STICK_OUTLINE, ARM_Z - 0.21, ARM_Z + 0.21, 0.03),
-    bosses: merge([
-      cylinder(0.15, 0.5, "z", [0, 0, ARM_Z], 24),
-      cylinder(0.12, 0.48, "z", [2.85, 0, ARM_Z], 22),
-      cylinder(0.1, 0.48, "z", [-0.6, 0.2, ARM_Z], 20),
-      cylinder(0.08, 0.3, "z", [0.25, 0.36, ARM_Z], 18),
-    ]),
-  };
-}
-
-function bucket() {
-  const teeth: THREE.BufferGeometry[] = [];
-  const edgeA: Vec = [1.18, -0.82];
-  const edgeB: Vec = [1.02, -0.78];
-  const tip: Vec = [(edgeA[0] + edgeB[0]) / 2, (edgeA[1] + edgeB[1]) / 2];
-  const direction = Math.atan2(-0.34, -0.12);
-  for (let index = 0; index < 5; index++) {
-    const z = ARM_Z - 0.44 + index * 0.22;
-    const tooth = new THREE.CylinderGeometry(0.012, 0.06, 0.2, 4).rotateY(Math.PI / 4).rotateZ(direction - Math.PI / 2);
-    teeth.push(tooth.translate(tip[0] + Math.cos(direction) * 0.08, tip[1] + Math.sin(direction) * 0.08, z));
-  }
-  return {
-    shell: extrude(BUCKET_OUTLINE, ARM_Z - 0.55, ARM_Z + 0.55, 0.03),
-    teeth: merge(teeth),
-    coupler: merge([rbox([-0.18, 0.18], [-0.22, 0.26], [ARM_Z - 0.32, ARM_Z + 0.32], 0.03), cylinder(0.08, 0.72, "z", [0, 0, ARM_Z], 18), cylinder(0.07, 0.72, "z", [0.02, 0.3, ARM_Z], 18)]),
-  };
-}
-
-function breaker() {
-  const z = ARM_Z;
-  const bolts: [number, number, number][] = [];
-  [0.53, 1.87].forEach((x) => [-0.17, 0.17].forEach((y) => [-0.17, 0.17].forEach((dz) => bolts.push([x, y, z + dz]))));
-  return {
-    bracket: merge([
-      rbox([-0.12, 0.55], [-0.28, 0.28], [z - 0.27, z + 0.27], 0.04),
-      rbox([-0.14, 0.5], [-0.32, 0.32], [z + 0.27, z + 0.31], 0.015),
-      rbox([-0.14, 0.5], [-0.32, 0.32], [z - 0.31, z - 0.27], 0.015),
-      cylinder(0.08, 0.7, "z", [0, 0, z], 18),
-      cylinder(0.07, 0.7, "z", [0.02, 0.3, z], 18),
-    ]),
-    housing: rbox([0.55, 1.85], [-0.25, 0.25], [z - 0.25, z + 0.25], 0.06),
-    wearPlates: merge([rbox([0.78, 1.62], [-0.16, 0.16], [z + 0.25, z + 0.27], 0.01), rbox([0.78, 1.62], [-0.16, 0.16], [z - 0.27, z - 0.25], 0.01)]),
-    bolts: merge(bolts.map((point) => cylinder(0.03, 0.05, "x", point, 10))),
-    head: merge([cylinder(0.2, 0.15, "x", [1.925, 0, z], 28), cylinder(0.12, 0.06, "x", [2.03, 0, z], 22)]),
-    chisel: merge([cylinder(0.075, 0.3, "x", [2.21, 0, z], 18), cylinder(0.075, 0.09, "x", [2.405, 0, z], 18, 0.01)]),
-    ports: merge([cylinder(0.03, 0.09, "y", [0.72, 0.29, z - 0.1], 12), cylinder(0.03, 0.09, "y", [0.72, 0.29, z + 0.1], 12)]),
-  };
-}
-
-type Kit = ReturnType<typeof buildKit>;
-function buildKit() {
-  return { under: undercarriage(), house: house(), boom: boom(), stick: stick(), bucket: bucket(), breaker: breaker() };
-}
-let kit: Kit | null = null;
-const getKit = () => (kit ??= buildKit());
-
-const BARREL: Record<"boom" | "stick" | "tool", [number, number]> = { boom: [0.1, 0.055], stick: [0.1, 0.055], tool: [0.085, 0.045] };
-
-function hydraulicCylinder([a, b]: [Vec, Vec], z: number, [barrel, rod]: [number, number]) {
-  const end: Vec = [a[0] + (b[0] - a[0]) * 0.6, a[1] + (b[1] - a[1]) * 0.6];
-  const cap: Vec = [a[0] + (b[0] - a[0]) * 0.585, a[1] + (b[1] - a[1]) * 0.585];
-  return {
-    barrel: merge([between(a, end, z, barrel), between(cap, end, z, barrel + 0.016), cylinder(barrel * 0.95, 0.12, "z", [a[0], a[1], z], 18)]),
-    rod: between(cap, b, z, rod),
-    eye: cylinder(rod * 1.5, 0.12, "z", [b[0], b[1], z], 16),
-  };
-}
-
-function hosePath(points: Vec[], z: number) {
-  const curve = new THREE.CatmullRomCurve3(points.map(([x, y]) => new THREE.Vector3(x, y, z)), false, "centripetal");
-  return new THREE.TubeGeometry(curve, 160, 0.022, 7, false);
-}
-
-function sampleLine(a: Vec, b: Vec, count: number, map: (point: Vec) => Vec) {
-  return Array.from({ length: count }, (_, index) => map([a[0] + (b[0] - a[0]) * (index / count), a[1] + (b[1] - a[1]) * (index / count)]));
-}
-
-// Hoses ride the boom's upper face, wrap over the nose pin and run down the
-// stick's outer face, keeping clear of the cylinders.
-function hoseRoute(frame: ReturnType<typeof armFrame>, end: Vec): Vec[] {
-  const boomTop = BOOM_HOSE_PATH;
-  const stickTop = STICK_HOSE_PATH;
-  const toBoom = (point: Vec) => onBoom(frame, point);
-  const toStick = (point: Vec) => onStick(frame, point);
-  const nose: Vec[] = [];
-  const radius = 0.44;
-  const start = frame.boomAngle + Math.PI / 2 - 0.35;
-  let finish = frame.stickAngle + Math.PI / 2;
-  while (finish > start) finish -= Math.PI * 2;
-  if (start - finish > Math.PI * 1.5) finish += Math.PI * 2;
-  for (let index = 1; index < 6; index++) {
-    const angle = start + (finish - start) * (index / 6);
-    nose.push([frame.stickPivot[0] + Math.cos(angle) * radius, frame.stickPivot[1] + Math.sin(angle) * radius]);
-  }
-  return [
-    ...sampleLine([boomTop[0][0] + 0.25, boomTop[0][1] + 0.04], boomTop[1], 8, toBoom),
-    ...sampleLine(boomTop[1], [5.25, boomTop[2][1] + 0.02], 8, toBoom),
-    toBoom([5.25, boomTop[2][1] + 0.02]),
-    ...nose,
-    ...sampleLine([0.3, stickTop[1][1] - 0.01], [2.25, stickTop[2][1] + 0.02], 6, toStick),
-    toStick([2.25, stickTop[2][1] + 0.02]),
-    end,
-  ];
-}
-
-const armCache = new Map<string, ReturnType<typeof buildArm>>();
-function buildArm(pose: Pose, tool: Tool) {
-  const frame = armFrame(pose);
-  const { cylinders } = frame;
-  const boomPair = [ARM_Z - 0.33, ARM_Z + 0.33].map((z) => hydraulicCylinder(cylinders.boom, z, BARREL.boom));
-  const stickCyl = hydraulicCylinder(cylinders.stick, ARM_Z, BARREL.stick);
-  const toolCyl = hydraulicCylinder(cylinders.tool, ARM_Z, BARREL.tool);
-  const rodEnd = cylinders.tool[1];
-  const linkToStick = onStick(frame, [2.62, 0.02]);
-  const linkToTool: Vec = [frame.toolPivot[0] + Math.cos(frame.toolAngle + 1.45) * 0.3, frame.toolPivot[1] + Math.sin(frame.toolAngle + 1.45) * 0.3];
-  const toolEnd = tool === "breaker"
-    ? [frame.toolPivot[0] + Math.cos(frame.toolAngle) * 0.72 - Math.sin(frame.toolAngle) * 0.36, frame.toolPivot[1] + Math.sin(frame.toolAngle) * 0.72 + Math.cos(frame.toolAngle) * 0.36] as Vec
-    : onStick(frame, [2.3, 0.32]);
-  const hoses = [-0.15, 0.15].map((dz) => hosePath(hoseRoute(frame, toolEnd), ARM_Z + dz));
-  return {
-    frame,
-    barrels: merge([...boomPair.map((part) => part.barrel), stickCyl.barrel, toolCyl.barrel]),
-    rods: merge([...boomPair.map((part) => part.rod), stickCyl.rod, toolCyl.rod]),
-    eyes: merge([...boomPair.map((part) => part.eye), stickCyl.eye, toolCyl.eye]),
-    links: merge([plate(rodEnd, linkToStick, ARM_Z - 0.13, 0.1, 0.04), plate(rodEnd, linkToStick, ARM_Z + 0.13, 0.1, 0.04), plate(rodEnd, linkToTool, ARM_Z, 0.12, 0.18)]),
-    hoses: merge(hoses),
-  };
-}
-function getArm(pose: Pose, tool: Tool) {
-  const key = `${pose.boom}:${pose.stick}:${pose.tool}:${tool}`;
-  let arm = armCache.get(key);
-  if (!arm) {
-    arm = buildArm(pose, tool);
-    armCache.set(key, arm);
-  }
-  return arm;
-}
-
-/* Rendering primitives */
-
-function setCursor(event: ThreeEvent<PointerEvent>, cursor: string) {
-  const target = event.nativeEvent.target;
-  if (target instanceof HTMLElement) target.style.cursor = cursor;
-}
-
-function pickHandlers(onPick?: () => void) {
-  if (!onPick) return {};
-  return {
-    onClick: (event: ThreeEvent<MouseEvent>) => { event.stopPropagation(); onPick(); },
-    onPointerOver: (event: ThreeEvent<PointerEvent>) => { event.stopPropagation(); setCursor(event, "pointer"); },
-    onPointerOut: (event: ThreeEvent<PointerEvent>) => setCursor(event, ""),
-  };
-}
-
-type PartProps = { geometry: THREE.BufferGeometry; material: MaterialKey; selected?: boolean; ghost?: boolean; shadow?: boolean; fine?: boolean };
-
-// Fine detail never draws a ghost outline, so planned loads read as silhouettes.
-function Part({ geometry, material, selected, ghost, shadow = true, fine }: PartProps) {
-  const base = M[material];
-  const resolved = ghost ? (material === "glass" ? M.glass : M.ghost) : selected ? tinted(base) : base;
-  return (
-    <>
-      <mesh geometry={geometry} material={resolved} castShadow={shadow && !ghost} receiveShadow={!ghost} />
-      {(selected || (ghost && !fine)) && <lineSegments geometry={edgesOf(geometry)} material={ghost ? EDGE_GHOST : EDGE_INK} />}
-    </>
-  );
-}
-
-let decalFamily = "";
-function fontFamily() {
-  if (!decalFamily) {
-    const root = document.querySelector(".pontian-root");
-    decalFamily = root ? getComputedStyle(root).fontFamily : "sans-serif";
-  }
-  return decalFamily;
-}
-
-const decalCache = new Map<string, { texture: THREE.CanvasTexture; aspect: number }>();
-function decalTexture(text: string) {
-  const cached = decalCache.get(text);
-  if (cached) return cached;
-  const canvas = document.createElement("canvas");
-  const context = canvas.getContext("2d");
-  const size = 120;
-  const font = `600 ${size}px ${fontFamily()}`;
-  if (context) context.font = font;
-  canvas.width = Math.ceil((context?.measureText(text).width ?? size * 3) + 40);
-  canvas.height = Math.ceil(size * 1.3);
-  if (context) {
-    context.font = font;
-    context.fillStyle = "#2a2c2e";
-    context.textBaseline = "middle";
-    context.fillText(text, 20, canvas.height / 2);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  const entry = { texture, aspect: canvas.width / canvas.height };
-  decalCache.set(text, entry);
-  return entry;
-}
-
-function Decal({ text, position, rotationY, height }: { text: string; position: [number, number, number]; rotationY: number; height: number }) {
-  const { texture, aspect } = decalTexture(text);
-  return (
-    <mesh position={position} rotation={[0, rotationY, 0]} renderOrder={2}>
-      <planeGeometry args={[height * aspect, height]} />
-      <meshStandardMaterial map={texture} transparent roughness={0.5} depthWrite={false} polygonOffset polygonOffsetFactor={-2} />
-    </mesh>
-  );
-}
-
-let scuff: THREE.CanvasTexture | null = null;
-function scuffTexture() {
-  if (scuff) return scuff;
-  const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 256;
-  const context = canvas.getContext("2d");
-  if (context) {
-    context.lineCap = "round";
-    [[40, 150, 250, 112, 9, 0.75], [80, 178, 330, 128, 5, 0.6], [140, 196, 430, 150, 3, 0.5], [60, 124, 190, 102, 3, 0.45]].forEach(([x0, y0, x1, y1, width, alpha]) => {
-      context.strokeStyle = `rgba(52, 54, 56, ${alpha})`;
-      context.lineWidth = width;
-      context.beginPath();
-      context.moveTo(x0, y0);
-      context.quadraticCurveTo((x0 + x1) / 2, (y0 + y1) / 2 - 18, x1, y1);
-      context.stroke();
-    });
-  }
-  scuff = new THREE.CanvasTexture(canvas);
-  scuff.colorSpace = THREE.SRGBColorSpace;
-  return scuff;
-}
-
-let contact: THREE.CanvasTexture | null = null;
-function contactTexture() {
-  if (contact) return contact;
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
-  const context = canvas.getContext("2d");
-  if (context) {
-    const gradient = context.createRadialGradient(128, 128, 10, 128, 128, 128);
-    gradient.addColorStop(0, "rgba(23, 25, 26, 0.55)");
-    gradient.addColorStop(0.55, "rgba(23, 25, 26, 0.2)");
-    gradient.addColorStop(1, "rgba(23, 25, 26, 0)");
-    context.fillStyle = gradient;
-    context.fillRect(0, 0, 256, 256);
-  }
-  contact = new THREE.CanvasTexture(canvas);
-  return contact;
-}
-
-function ContactShadow({ width, depth, position = [0, 0.006, 0], opacity = 0.5 }: { width: number; depth: number; position?: [number, number, number]; opacity?: number }) {
-  return (
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={position} renderOrder={1}>
-      <planeGeometry args={[width, depth]} />
-      <meshBasicMaterial map={contactTexture()} transparent depthWrite={false} opacity={opacity} toneMapped={false} />
-    </mesh>
-  );
-}
-
-type Selection = Partial<Record<"tracks" | "body" | "sidePanel" | "cab" | "arm" | "coupler" | "tool", boolean>>;
-
-type ExcavatorProps = {
-  id: string;
-  pose: Pose;
-  tool: Tool;
-  position?: [number, number, number];
-  rotation?: number;
-  selection?: Selection;
-  ghost?: boolean;
-  mark?: boolean;
-  onPick?: (part: keyof Selection) => void;
-};
-
-function Excavator({ id, pose, tool, position = [0, 0, 0], rotation = 0, selection = {}, ghost, mark, onPick }: ExcavatorProps) {
-  const { under, house: h, boom: b, stick: s, bucket: bk, breaker: br } = getKit();
-  const arm = getArm(pose, tool);
-  const { frame } = arm;
-  const pick = (part: keyof Selection) => pickHandlers(onPick && (() => onPick(part)));
-  const sel = selection;
-  return (
-    <group position={position} rotation={[0, rotation, 0]}>
-      <group {...pick("tracks")}>
-        <Part geometry={under.shoes} material="track" selected={sel.tracks} ghost={ghost} fine />
-        <Part geometry={under.frames} fine material="graphite" ghost={ghost} shadow={false} />
-        <Part geometry={under.rollers} fine material="darkSteel" ghost={ghost} shadow={false} />
-        <Part geometry={under.wheels} fine material="darkSteel" ghost={ghost} shadow={false} />
-        <Part geometry={under.swing} fine material="graphite" ghost={ghost} shadow={false} />
-      </group>
-      <group {...pick("body")}>
-        <Part geometry={h.deck} material="graphite" ghost={ghost} />
-        <Part geometry={h.hood} material="paint" selected={sel.body} ghost={ghost} />
-        <Part geometry={h.hoodGrille} fine material="graphite" ghost={ghost} shadow={false} />
-        <Part geometry={h.hoodLouvers} fine material="paint" ghost={ghost} shadow={false} />
-        <Part geometry={h.hoodFasteners} fine material="darkSteel" ghost={ghost} shadow={false} />
-        <Part geometry={h.counterweight} material="paintShade" selected={sel.body} ghost={ghost} />
-        <Part geometry={h.counterweightTrim} fine material="graphite" ghost={ghost} shadow={false} />
-        <Part geometry={h.tailLights} fine material="lens" ghost={ghost} shadow={false} />
-        <Part geometry={h.liftingEyes} fine material="darkSteel" ghost={ghost} shadow={false} />
-        <Part geometry={h.exhaust} fine material="darkSteel" ghost={ghost} />
-        <Part geometry={h.intake} fine material="graphite" ghost={ghost} />
-        <Part geometry={h.rails} fine material="graphite" ghost={ghost} />
-        <Part geometry={h.step} fine material="darkSteel" ghost={ghost} shadow={false} />
-      </group>
-      <group {...pick("sidePanel")}>
-        <Part geometry={h.compartment} material="paint" selected={sel.body} ghost={ghost} />
-        <Part geometry={h.sidePanel} material="paint" selected={sel.sidePanel} ghost={ghost} />
-        <Part geometry={h.sidePanelHardware} fine material="darkSteel" ghost={ghost} shadow={false} />
-        <Part geometry={h.sidePanelLouvers} fine material="paintShade" ghost={ghost} shadow={false} />
-      </group>
-      <group {...pick("cab")}>
-        <Part geometry={h.cab} material="paint" selected={sel.cab} ghost={ghost} />
-        <Part geometry={h.cabRoof} fine material="paintShade" ghost={ghost} />
-        <Part geometry={h.windowFrames} fine material="interior" ghost={ghost} shadow={false} />
-        <Part geometry={h.cabInterior} fine material="interior" ghost={ghost} shadow={false} />
-        <Part geometry={h.meter} fine material="lens" selected={sel.cab} ghost={ghost} shadow={false} />
-        {!ghost && <mesh geometry={h.glass} material={M.glass} />}
-        <Part geometry={h.mirror} fine material="graphite" ghost={ghost} />
-        <Part geometry={h.handle} fine material="darkSteel" ghost={ghost} shadow={false} />
-        <Part geometry={h.wiper} fine material="interior" ghost={ghost} shadow={false} />
-      </group>
-      <group {...pick("arm")}>
-        <Part geometry={b.foot} fine material="graphite" ghost={ghost} />
-        <group position={[BOOM_PIVOT[0], BOOM_PIVOT[1], 0]} rotation={[0, 0, frame.boomAngle]}>
-          <Part geometry={b.beam} material="paint" selected={sel.arm} ghost={ghost} />
-          <Part geometry={b.bosses} fine material="darkSteel" ghost={ghost} shadow={false} />
-        </group>
-        <group position={[frame.stickPivot[0], frame.stickPivot[1], 0]} rotation={[0, 0, frame.stickAngle]}>
-          <Part geometry={s.beam} material="paint" selected={sel.arm} ghost={ghost} />
-          <Part geometry={s.bosses} fine material="darkSteel" ghost={ghost} shadow={false} />
-        </group>
-        <Part geometry={arm.barrels} fine material="graphite" ghost={ghost} />
-        <Part geometry={arm.rods} fine material="chrome" ghost={ghost} shadow={false} />
-        <Part geometry={arm.eyes} fine material="darkSteel" ghost={ghost} shadow={false} />
-        <Part geometry={arm.links} fine material="darkSteel" ghost={ghost} />
-        <Part geometry={arm.hoses} fine material="rubber" ghost={ghost} shadow={false} />
-      </group>
-      <group position={[frame.toolPivot[0], frame.toolPivot[1], 0]} rotation={[0, 0, frame.toolAngle]}>
-        {tool === "bucket" ? (
-          <>
-            <group {...pick("coupler")}><Part geometry={bk.coupler} material="darkSteel" selected={sel.coupler} ghost={ghost} /></group>
-            <group {...pick("tool")}>
-              <Part geometry={bk.shell} material="steel" selected={sel.tool} ghost={ghost} />
-              <Part geometry={bk.teeth} fine material="darkSteel" ghost={ghost} />
-            </group>
-          </>
-        ) : (
-          <BreakerParts kitBreaker={br} selected={sel.tool} bracketSelected={sel.coupler || sel.tool} ghost={ghost} onPick={onPick && (() => onPick("tool"))} />
-        )}
-      </group>
-      {!ghost && (
-        <>
-          <Decal text={id} position={[-1.957, 1.62, 0]} rotationY={-Math.PI / 2} height={0.26} />
-          <Decal text={id} position={[-0.68, 1.96, 1.204]} rotationY={0} height={0.2} />
-          <Decal text={id} position={[-0.68, 1.96, -1.204]} rotationY={Math.PI} height={0.2} />
-        </>
-      )}
-      {mark && (
-        <mesh position={[0.72, 1.5, 1.278]} renderOrder={3}>
-          <planeGeometry args={[0.5, 0.25]} />
-          <meshStandardMaterial map={scuffTexture()} transparent roughness={0.7} depthWrite={false} polygonOffset polygonOffsetFactor={-3} />
-        </mesh>
-      )}
-      {!ghost && <ContactShadow width={10} depth={5.6} position={[1.6, 0.006, 0]} />}
-    </group>
-  );
-}
-
-function BreakerParts({ kitBreaker, selected, bracketSelected, ghost, onPick }: { kitBreaker: Kit["breaker"]; selected?: boolean; bracketSelected?: boolean; ghost?: boolean; onPick?: () => void }) {
-  return (
-    <group {...pickHandlers(onPick)}>
-      <Part geometry={kitBreaker.bracket} material="steel" selected={bracketSelected} ghost={ghost} />
-      <Part geometry={kitBreaker.housing} material="graphite" selected={selected} ghost={ghost} />
-      <Part geometry={kitBreaker.wearPlates} fine material="darkSteel" ghost={ghost} shadow={false} />
-      <Part geometry={kitBreaker.bolts} fine material="steel" ghost={ghost} shadow={false} />
-      <Part geometry={kitBreaker.head} fine material="darkSteel" ghost={ghost} />
-      <Part geometry={kitBreaker.chisel} fine material="steel" ghost={ghost} />
-      <Part geometry={kitBreaker.ports} fine material="darkSteel" ghost={ghost} shadow={false} />
-      {!ghost && <Decal text={BREAKER} position={[1.2, 0, ARM_Z + 0.272]} rotationY={0} height={0.12} />}
-    </group>
-  );
-}
-
-const BLOCK = rbox([-0.2, 0.2], [0, 0.22], [-0.45, 0.45], 0.02);
-
-function StandaloneBreaker({ position, rotation = 0, selected, bracketSelected, ghost, onPick }: { position: [number, number, number]; rotation?: number; selected?: boolean; bracketSelected?: boolean; ghost?: boolean; onPick?: () => void }) {
-  const { breaker: br } = getKit();
-  return (
-    <group position={position} rotation={[0, rotation, 0]}>
-      <group position={[0.75, 0, 0]}><Part geometry={BLOCK} material="timber" ghost={ghost} /></group>
-      <group position={[1.75, 0, 0]}><Part geometry={BLOCK} material="timber" ghost={ghost} /></group>
-      <group position={[0, 0.22 + 0.25, -ARM_Z]}>
-        <BreakerParts kitBreaker={br} selected={selected} bracketSelected={bracketSelected} ghost={ghost} onPick={onPick} />
-      </group>
-      {!ghost && <ContactShadow width={3.8} depth={1.8} position={[1.2, 0.006, 0]} opacity={0.4} />}
-    </group>
-  );
-}
-
-function Ground({ size = 240 }: { size?: number }) {
-  return (
-    <>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
-        <planeGeometry args={[size, size]} />
-        <shadowMaterial transparent opacity={0.14} />
-      </mesh>
-      <gridHelper args={[size, size / 2, "#e2e2de", "#e2e2de"]} position={[0, 0.001, 0]} />
-    </>
-  );
-}
-
-function Slab({ box, material, ghost, radius = 0.04 }: { box: Box; material: MaterialKey; ghost?: boolean; radius?: number }) {
-  const geometry = useMemo(() => fromBox(box, radius), [box, radius]);
-  return <Part geometry={geometry} material={material} ghost={ghost} />;
-}
-
-function StateRing({ radius, state, dashed, position }: { radius: number; state: "ok" | "blocked" | "neutral"; dashed?: boolean; position: [number, number, number] }) {
-  const line = useMemo(() => {
-    const points = Array.from({ length: 128 }, (_, index) => {
-      const angle = (index / 128) * Math.PI * 2;
-      return new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius * 0.7);
-    });
-    const color = state === "ok" ? OK : state === "blocked" ? BLOCKED : INK;
-    const material = dashed ? new THREE.LineDashedMaterial({ color, dashSize: 0.45, gapSize: 0.3 }) : new THREE.LineBasicMaterial({ color });
-    const object = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points), material);
-    object.computeLineDistances();
-    return object;
-  }, [radius, state, dashed]);
-  useEffect(() => () => { line.geometry.dispose(); (line.material as THREE.Material).dispose(); }, [line]);
-  return <primitive object={line} position={[position[0], 0.02, position[2]]} />;
-}
-
-function DashedOutline({ box, color }: { box: Box; color: string }) {
-  const line = useMemo(() => {
-    const object = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(box.x[1] - box.x[0], box.y[1] - box.y[0], box.z[1] - box.z[0]).translate((box.x[0] + box.x[1]) / 2, (box.y[0] + box.y[1]) / 2, (box.z[0] + box.z[1]) / 2)), new THREE.LineDashedMaterial({ color, dashSize: 0.3, gapSize: 0.2 }));
-    object.computeLineDistances();
-    return object;
-  }, [box, color]);
-  useEffect(() => () => { line.geometry.dispose(); (line.material as THREE.Material).dispose(); }, [line]);
-  return <primitive object={line} />;
-}
-
-type Point = [number, number, number];
-
-function Path({ from, to, color, dashed }: { from: Point; to: Point; color: string; dashed?: boolean }) {
-  const [x0, y0, z0] = from;
-  const [x1, y1, z1] = to;
-  const line = useMemo(() => {
-    const object = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1)]), dashed ? new THREE.LineDashedMaterial({ color, dashSize: 0.6, gapSize: 0.4 }) : new THREE.LineBasicMaterial({ color }));
-    object.computeLineDistances();
-    return object;
-  }, [x0, y0, z0, x1, y1, z1, color, dashed]);
-  useEffect(() => () => { line.geometry.dispose(); (line.material as THREE.Material).dispose(); }, [line]);
-  return <primitive object={line} />;
-}
-
-const YARD_POSTS = Array.from({ length: 9 }, (_, index) => -5.6 + index * 1.4);
-const YARD_PAD: Box = { x: [-6.5, 6.5], y: [0, 0.05], z: [-5, 5] };
-const YARD_LINES: Box[] = [-2.2, 2.6].map((z) => ({ x: [-6, 6], y: [0.05, 0.056], z: [z - 0.04, z + 0.04] }));
-const YARD_FENCE: Box[] = [
-  ...YARD_POSTS.map((z): Box => ({ x: [-6.55, -6.45], y: [0, 1.6], z: [z - 0.05, z + 0.05] })),
-  { x: [-6.54, -6.46], y: [1.48, 1.56], z: [-5.65, 5.65] },
-  { x: [-6.54, -6.46], y: [0.78, 0.84], z: [-5.65, 5.65] },
-];
-
-function Yard({ x }: { x: number }) {
-  return (
-    <group position={[x, 0, 0]}>
-      <Slab box={YARD_PAD} material="pad" radius={0.02} />
-      {YARD_LINES.map((box, index) => <Slab key={index} box={box} material="paintShade" radius={0.002} />)}
-      {YARD_FENCE.map((box, index) => <Slab key={index} box={box} material="darkSteel" radius={0.02} />)}
-    </group>
-  );
-}
-
-const BENCHES: Box[] = [
-  { x: [-9, 9], y: [0, 2.6], z: [-9.5, -5.8] },
-  { x: [-9, 9], y: [2.6, 5.2], z: [-9.5, -7.6] },
-];
-const QUARRY_FLOOR: Box = { x: [-9, 9], y: [-0.02, 0.02], z: [-9.5, 6] };
-const ROCKS: [number, number, number, number][] = [[6.6, 0.32, 2.6, 0.62], [6.1, 0.24, 3.7, 0.48], [7.5, 0.36, 3.3, 0.72], [4.2, 0.3, -3.8, 0.6], [5.4, 0.36, -4.4, 0.75]];
-const RECEIVING: Box = { x: [-4.2, 4.2], y: [0, 0.02], z: [-2.6, 2.6] };
-const ROCK = (() => {
-  const geometry = new THREE.DodecahedronGeometry(1, 0).toNonIndexed();
-  geometry.computeVertexNormals();
-  return geometry;
-})();
-
-function Quarry({ x, pad }: { x: number; pad?: "open" | "confirmed" | "selected" }) {
-  return (
-    <group position={[x, 0, 0]}>
-      <Slab box={QUARRY_FLOOR} material="quarryFloor" radius={0.01} />
-      {BENCHES.map((box, index) => <Slab key={index} box={box} material={index === 1 ? "rockDark" : "rock"} radius={0.08} />)}
-      {ROCKS.map(([rx, ry, rz, scale], index) => (
-        <group key={index} position={[rx, ry, rz]} scale={[scale, scale * 0.7, scale]} rotation={[index, index * 0.7, 0]}>
-          <Part geometry={ROCK} material="rockDark" fine />
-        </group>
-      ))}
-      {pad && (
-        <group position={[-1.5, 0.03, 2.2]}>
-          <DashedOutline box={RECEIVING} color={pad === "open" ? INK : OK} />
-          {pad !== "open" && (
-            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, 0]}>
-              <planeGeometry args={[8.4, 5.2]} />
-              <meshBasicMaterial color={pad === "selected" ? SELECT : OK} transparent opacity={pad === "selected" ? 0.35 : 0.12} toneMapped={false} />
-            </mesh>
-          )}
-        </group>
-      )}
-    </group>
-  );
-}
-
-const TRAILER_DECK_Y = 0.95;
-const GOOSENECK: Vec[] = [[4.3, 0.8], [4.3, TRAILER_DECK_Y], [5.2, 1.65], [7.4, 1.65], [7.4, 1.3], [5.4, 1.3], [4.6, 0.8]];
-
-let lowLoader: Record<string, THREE.BufferGeometry> | null = null;
-function lowLoaderKit() {
-  if (lowLoader) return lowLoader;
-  const trailerWheels: THREE.BufferGeometry[] = [];
-  const hubs: THREE.BufferGeometry[] = [];
-  [-7.9, -6.9, -5.9].forEach((x) => [-1.0, 1.0].forEach((z) => {
-    trailerWheels.push(cylinder(0.38, 0.5, "z", [x, 0.38, z], 28));
-    hubs.push(cylinder(0.2, 0.52, "z", [x, 0.38, z], 18));
-  }));
-  [6.1, 7.5, 10.9].forEach((x) => [-0.95, 0.95].forEach((z) => {
-    trailerWheels.push(cylinder(0.52, 0.55, "z", [x, 0.52, z], 30));
-    hubs.push(cylinder(0.26, 0.57, "z", [x, 0.52, z], 18));
-  }));
-  lowLoader = {
-    deck: merge([rbox([-8.7, 4.4], [0.8, TRAILER_DECK_Y], [-1.45, 1.45], 0.03), extrude(GOOSENECK, -1.2, 1.2, 0.03), rbox([-8.7, 4.4], [0.62, 0.8], [-0.5, 0.5], 0.03)]),
-    chassis: merge([rbox([5.4, 11.8], [0.72, 1.02], [-0.55, 0.55], 0.03), rbox([6.4, 7.2], [1.02, 1.12], [-0.6, 0.6], 0.02)]),
-    cab: rbox([9.9, 11.85], [1.02, 3.55], [-1.25, 1.25], 0.12),
-    cabGlass: merge([rbox([11.84, 11.88], [2.3, 3.25], [-1.1, 1.1], 0.02), rbox([10.4, 11.5], [2.35, 3.2], [1.24, 1.27], 0.02), rbox([10.4, 11.5], [2.35, 3.2], [-1.27, -1.24], 0.02)]),
-    wheels: merge(trailerWheels),
-    hubs: merge(hubs),
-    lashing: merge([[-0.4, 3.4].flatMap((x) => [-1.3, 1.3].map((z) => cylinder(0.02, 0.9, "y", [x, 1.35, z], 6)))].flat()),
-  };
-  return lowLoader;
-}
-
-function LowLoader({ ghost, selected }: { ghost?: boolean; selected?: boolean }) {
-  const k = lowLoaderKit();
-  return (
-    <group>
-      <Part geometry={k.deck} material="graphite" selected={selected} ghost={ghost} />
-      <Part geometry={k.chassis} fine material="graphite" ghost={ghost} />
-      <Part geometry={k.cab} material="paint" ghost={ghost} />
-      {!ghost && <mesh geometry={k.cabGlass} material={M.glass} />}
-      <Part geometry={k.wheels} fine material="rubber" ghost={ghost} />
-      <Part geometry={k.hubs} fine material="darkSteel" ghost={ghost} shadow={false} />
-    </group>
-  );
-}
-
-// The planned machine faces the trailer's rear, so its local x runs toward -x.
-const LOAD_X = 1.5;
-const TRANSPORT_BUCKET = toolOutline("bucket", armFrame(POSES.transport));
-const TRANSPORT_BUCKET_LOW = lowestPoint(TRANSPORT_BUCKET);
-const DUNNAGE_X = LOAD_X - (TRANSPORT_BUCKET.find((point) => point[1] === TRANSPORT_BUCKET_LOW)?.[0] ?? 0);
-const DUNNAGE: Box = { x: [-0.35, 0.35], y: [0, TRANSPORT_DUNNAGE], z: [-0.55, 0.55] };
-
-function PlannedLoad({ transport, selected }: { transport: boolean; selected: boolean }) {
-  return (
-    <group>
-      <LowLoader ghost={!transport} selected={selected && transport} />
-      <Excavator id={EX014} pose={POSES.transport} tool="bucket" ghost position={[LOAD_X, TRAILER_DECK_Y, 0]} rotation={Math.PI} />
-      <group position={[DUNNAGE_X, TRAILER_DECK_Y, -ARM_Z]}><Slab box={DUNNAGE} material="timber" ghost radius={0.01} /></group>
-      <StandaloneBreaker position={[-8.4, TRAILER_DECK_Y, 0]} ghost />
-    </group>
-  );
-}
-
-/* Labels: HTML chips positioned every rendered frame from 3D anchors. */
+/* Labels: HTML chips positioned every rendered frame from 3D anchors. Parts
+   that move keep their chip through the anchors ref. */
 
 export type SceneLabel = { id: string; at: Point; title: string; detail?: string; state?: "ok" | "blocked"; lift?: number; view?: 0 | 1 };
+type Anchors = RefObject<Record<string, THREE.Vector3>>;
+type Layered = { layer: RefObject<HTMLDivElement | null>; labels: SceneLabel[] };
 
-function LabelLayer({ labels, layer }: { labels: SceneLabel[]; layer: RefObject<HTMLDivElement | null> }) {
+function LabelLayer({ labels, layer }: Layered) {
   return (
     <div ref={layer} className={styles.sceneLabels} aria-hidden="true">
       {labels.map((label) => (
@@ -910,110 +98,119 @@ function LabelLayer({ labels, layer }: { labels: SceneLabel[]; layer: RefObject<
 
 const scratch = new THREE.Vector3();
 const EDGE = 8;
+type Rect = { left: number; top: number; right: number; bottom: number };
+const overlaps = (a: Rect, b: Rect) => a.left < b.right + 4 && a.right > b.left - 4 && a.top < b.bottom + 4 && a.bottom > b.top - 4;
 
-// The leader stays on its anchor; the chip slides along it to stay in frame.
+// The leader stays on its anchor; the chip slides along it to stay in frame, and
+// later chips move up or down their leader to clear earlier ones.
 function placeLabels(layer: HTMLDivElement | null, labels: SceneLabel[], project: (label: SceneLabel) => { x: number; y: number; visible: boolean; top?: number }) {
   if (!layer) return;
   const width = layer.clientWidth;
+  const placed: Rect[] = [];
   for (const label of labels) {
     const element = layer.querySelector<HTMLElement>(`[data-label="${label.id}"]`);
     const chip = element?.firstElementChild as HTMLElement | null;
     const leader = element?.lastElementChild as HTMLElement | null;
     if (!element || !chip || !leader) continue;
     const { x, y, visible, top = 0 } = project(label);
-    const lift = Math.max(12, Math.min(label.lift ?? 30, y - top - EDGE - chip.offsetHeight));
-    leader.style.height = `${lift.toFixed(0)}px`;
     const half = chip.offsetWidth / 2;
-    const shift = x - half < EDGE ? EDGE - (x - half) : x + half > width - EDGE ? width - EDGE - (x + half) : 0;
+    const tall = chip.offsetHeight;
+    const middle = Math.min(Math.max(x, EDGE + half), width - EDGE - half);
+    const room = y - top - EDGE - tall;
+    const rest = Math.max(12, Math.min(label.lift ?? 30, room));
+    const rect = (lift: number): Rect => ({ left: middle - half, right: middle + half, top: y - lift - tall, bottom: y - lift });
+    const clear = (lift: number) => lift <= Math.max(12, room) && !placed.some((other) => overlaps(rect(lift), other));
+    const lift = [rest, 12, ...placed.map((other) => y - other.top + 6)].find((option) => option >= 12 && clear(option)) ?? rest;
+    if (visible) placed.push(rect(lift));
+    leader.style.height = `${lift.toFixed(0)}px`;
     element.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
-    chip.style.transform = `translateX(${shift.toFixed(1)}px)`;
+    chip.style.transform = `translateX(${(middle - x).toFixed(1)}px)`;
     element.style.opacity = visible ? "1" : "0";
   }
 }
 
-/* Camera: eased transitions between framed viewpoints (homepage ease-out). */
+// Chips wait until the model has finished arriving.
+function showLabels(layer: HTMLDivElement | null, entrance: number) {
+  if (layer) layer.dataset.shown = String(entrance > 0.9);
+}
+
+/* Camera */
 
 type Frame = { position: Point; target: Point };
 type View = Frame & { narrow?: Frame };
-const TRANSITION_MS = 900;
-const easeOut = (t: number) => 1 - Math.pow(1 - t, 4);
 
-function fit(view: View, aspect: number, origin: Point = [0, 0, 0]) {
+function fit(view: View, aspect: number, [ox, oy, oz]: Point = [0, 0, 0]): CameraPose {
   const frame = aspect < 1.5 && view.narrow ? view.narrow : view;
-  const target = new THREE.Vector3(...frame.target).add(new THREE.Vector3(...origin));
-  const offset = new THREE.Vector3(...frame.position).sub(new THREE.Vector3(...frame.target));
+  const target = new THREE.Vector3(...frame.target);
+  const offset = new THREE.Vector3(...frame.position).sub(target);
   if (aspect < 1.5 && !view.narrow) offset.multiplyScalar(Math.min(2.1, Math.pow(1.5 / aspect, 0.85)));
+  target.add(new THREE.Vector3(ox, oy, oz));
   return { position: target.clone().add(offset), target };
 }
 
-type Goal = ReturnType<typeof fit>;
-type Tween = { from: Goal; to: Goal; start: number; current: Goal };
+type RigProps = Layered & { view: View; origin?: Point; instant: boolean; entrance: Progress; anchors: Anchors };
 
-function step(tween: { current: Tween | null }, goal: Goal) {
-  const now = performance.now();
-  if (!tween.current) tween.current = { from: goal, to: goal, start: now - TRANSITION_MS, current: { position: goal.position.clone(), target: goal.target.clone() } };
-  const state = tween.current;
-  if (state.to !== goal) {
-    state.from = { position: state.current.position.clone(), target: state.current.target.clone() };
-    state.to = goal;
-    state.start = now;
-  }
-  const t = Math.min(1, (now - state.start) / TRANSITION_MS);
-  const e = easeOut(t);
-  state.current.position.lerpVectors(state.from.position, state.to.position, e);
-  state.current.target.lerpVectors(state.from.target, state.to.target, e);
-  return { current: state.current, moving: t < 1 };
-}
-
-function Rig({ view, origin, labels, layer }: { view: View; origin?: Point; labels: SceneLabel[]; layer: RefObject<HTMLDivElement | null> }) {
+function Rig({ view, origin, labels, layer, instant, entrance, anchors }: RigProps) {
   const { camera, size, invalidate } = useThree();
-  const tween = useRef<Tween | null>(null);
+  const move = useRef<CameraMove | null>(null);
   const goal = useMemo(() => fit(view, size.width / size.height, origin), [view, size.width, size.height, origin]);
   useEffect(() => { invalidate(); }, [goal, labels, invalidate]);
-  useFrame((state) => {
-    const { current, moving } = step(tween, goal);
-    camera.position.copy(current.position);
+  useFrame((state, delta) => {
+    const { current, moving } = moveCamera(move, goal, instant, delta, 1.5);
+    // It eases in from a little further round as the model arrives.
+    const arriving = 1 - easeInOut(entrance.current);
+    scratch.copy(current.position).sub(current.target).applyAxisAngle(THREE.Object3D.DEFAULT_UP, -0.14 * arriving).multiplyScalar(1 + 0.07 * arriving);
+    camera.position.copy(current.target).add(scratch);
     camera.lookAt(current.target);
     camera.updateMatrixWorld();
+    showLabels(layer.current, entrance.current);
     placeLabels(layer.current, labels, (label) => {
-      scratch.set(...label.at).project(camera);
-      return { x: (scratch.x * 0.5 + 0.5) * size.width, y: (-scratch.y * 0.5 + 0.5) * size.height, visible: scratch.z < 1 && Math.abs(scratch.x) < 1.05 && Math.abs(scratch.y) < 1.05 };
+      const anchor = anchors.current[label.id];
+      if (anchor) scratch.copy(anchor);
+      else scratch.set(...label.at);
+      scratch.project(camera);
+      return { x: (scratch.x * 0.5 + 0.5) * size.width, y: (-scratch.y * 0.5 + 0.5) * size.height, visible: scratch.z < 1 && Math.abs(scratch.x) < 1.02 && Math.abs(scratch.y) < 1.02 };
     });
     if (moving) state.invalidate();
   });
   return null;
 }
 
-const SPLIT_OFFSET = 80;
+function aim(camera: THREE.PerspectiveCamera, aspect: number, target: THREE.Vector3, offset: THREE.Vector3) {
+  camera.aspect = aspect;
+  camera.updateProjectionMatrix();
+  camera.position.copy(target).add(offset);
+  camera.lookAt(target);
+  camera.updateMatrixWorld();
+}
 
-function SplitRig({ view, stacked, labels, layer }: { view: View; stacked: boolean; labels: SceneLabel[]; layer: RefObject<HTMLDivElement | null> }) {
-  const { gl, scene, size, invalidate } = useThree();
-  const cameras = useMemo(() => [new THREE.PerspectiveCamera(24, 1, 0.1, 300), new THREE.PerspectiveCamera(24, 1, 0.1, 300)], []);
-  const tween = useRef<Tween | null>(null);
+// Two cameras on one canvas, always framed identically. Each sees the shared
+// floor and light plus its own machine, which stands on its own layer.
+function SplitRig({ view, stacked, labels, layer, instant, entrance }: Layered & { view: View; stacked: boolean; instant: boolean; entrance: Progress }) {
+  const { size, invalidate } = useThree();
+  const draw = useFinish({ reach: 0.5 });
+  const cameras = useMemo(() => [1, 2].map((own) => {
+    const camera = new THREE.PerspectiveCamera(24, 1, 0.4, 110);
+    camera.layers.enable(own);
+    return camera;
+  }), []);
+  const move = useRef<CameraMove | null>(null);
   const width = stacked ? size.width : size.width / 2;
   const height = stacked ? size.height / 2 : size.height;
   const goal = useMemo(() => fit(view, width / height), [view, width, height]);
   useEffect(() => { invalidate(); }, [goal, labels, invalidate]);
-  useFrame((state) => {
-    const { current, moving } = step(tween, goal);
-    gl.setScissorTest(true);
-    cameras.forEach((camera, index) => {
-      const shift = new THREE.Vector3(index * SPLIT_OFFSET, 0, 0);
-      camera.aspect = width / height;
-      camera.updateProjectionMatrix();
-      camera.position.copy(current.position).add(shift);
-      camera.lookAt(current.target.clone().add(shift));
-      camera.updateMatrixWorld();
-      const x = stacked ? 0 : index * width;
-      const y = stacked ? (index === 0 ? height : 0) : 0;
-      gl.setViewport(x, y, width, height);
-      gl.setScissor(x, y, width, height);
-      gl.render(scene, camera);
-    });
-    gl.setScissorTest(false);
+  useFrame((state, delta) => {
+    const { current, moving } = moveCamera(move, goal, instant, delta, 1.35);
+    const arriving = 1 - easeInOut(entrance.current);
+    scratch.copy(current.position).sub(current.target).applyAxisAngle(THREE.Object3D.DEFAULT_UP, -0.12 * arriving).multiplyScalar(1 + 0.06 * arriving);
+    draw(cameras.map((camera, index) => {
+      aim(camera, width / height, current.target, scratch);
+      return { camera, x: stacked ? 0 : index * width, y: stacked && index === 0 ? height : 0, width, height };
+    }));
+    showLabels(layer.current, entrance.current);
     placeLabels(layer.current, labels, (label) => {
       const index = label.view ?? 0;
-      scratch.set(label.at[0] + index * SPLIT_OFFSET, label.at[1], label.at[2]).project(cameras[index]);
+      scratch.set(...label.at).project(cameras[index]);
       const offsetX = stacked ? 0 : index * width;
       const offsetY = stacked ? index * height : 0;
       return { x: offsetX + (scratch.x * 0.5 + 0.5) * width, y: offsetY + (-scratch.y * 0.5 + 0.5) * height, top: offsetY, visible: scratch.z < 1 && Math.abs(scratch.x) < 1 && Math.abs(scratch.y) < 1 };
@@ -1023,168 +220,498 @@ function SplitRig({ view, stacked, labels, layer }: { view: View; stacked: boole
   return null;
 }
 
-function Studio({ extent, center = [0, 0, 0] }: { extent: number; center?: Point }) {
-  const { gl } = useThree();
-  const environment = useMemo(() => {
-    const pmrem = new THREE.PMREMGenerator(gl);
-    const texture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
-    return texture;
-  }, [gl]);
-  useEffect(() => () => environment.dispose(), [environment]);
-  const light = useMemo(() => {
-    const directional = new THREE.DirectionalLight("#ffffff", 2.1);
-    directional.position.set(center[0] + 9, 16, center[2] + 11);
-    directional.target.position.set(...center);
-    directional.castShadow = true;
-    directional.shadow.mapSize.set(2048, 2048);
-    directional.shadow.radius = 7;
-    directional.shadow.bias = -0.0004;
-    directional.shadow.normalBias = 0.02;
-    Object.assign(directional.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent, near: 1, far: 70 });
-    directional.shadow.camera.updateProjectionMatrix();
-    return directional;
-  }, [extent, center]);
-  return (
-    <>
-      <primitive object={environment} attach="environment" />
-      <primitive object={light} />
-      <primitive object={light.target} />
-    </>
-  );
-}
+/* Shared pieces */
 
-/* Scenes */
+const CAB_TOP: Point = [0.5, 3.08, -0.77];
+const cabTop = (place: Place) => toWorld(place, new THREE.Vector3(...CAB_TOP));
+const at = (x: number, z: number, heading = 0): Place => ({ x, y: 0, z, heading, incline: 0 });
+const TIMBER = rbox([-0.13, 0.13], [0, 0.22], [-0.5, 0.5], 0.02);
+const BREAKER_REST = 0.48;
 
-const ORIGIN: Point = [0, 0, 0];
-const EX027_MATCH: Point = [10.5, 0, -7.5];
-const CAB_TOP: Point = [0.55, 3.05, -0.77];
-const at = (origin: Point, offset: Point): Point => [origin[0] + offset[0], origin[1] + offset[1], origin[2] + offset[2]];
+/* 1. Match the machine */
+
+const LINEUP = -0.2;
+const PLACE_014 = at(0, 0, LINEUP);
+const PLACE_027 = at(5.4, -7.8, LINEUP);
+const ORIGIN_027: Point = [PLACE_027.x, 0, PLACE_027.z];
+const TOWARD_027: Point = [0.35, 0, -0.9];
 
 const MATCH_VIEWS: Record<MatchFocus, View> = {
-  attachment: { position: [14, 4.4, 10.5], target: [5.8, 0.7, 1.8] },
-  capability: { position: [12, 6, 12], target: [3.2, 2.4, 0] },
-  transport: { position: [5, 6.5, 19], target: [1.8, 1.5, 0] },
-  availability: { position: [3.5, 9, 23], target: [6, 1.4, -3] },
-  inspection: { position: [9.5, 5, 10.5], target: [0.8, 1.6, 0] },
+  availability: { position: [15.4, 9.5, 21.4], target: [5.3, 1, -1.6], narrow: { position: [16.8, 12.4, 25], target: [5.1, 2.2, -1.6] } },
+  attachment: { position: [1.6, 7.6, 20.5], target: [3.5, 1.95, 1.2], narrow: { position: [1.6, 11.6, 25.6], target: [4.4, 3.6, 0.8] } },
+  capability: { position: [12.6, 6.4, 20], target: [3.4, 2.5, 0.5] },
 };
-const TRANSPORT_ENVELOPE: Box = { x: [-2.4, 6.6], y: [0, 4.6], z: [-1.4, 1.4] };
-const BREAKER_STAND: Point = [5.4, 0, 3.4];
 
-type Layered = { layer: RefObject<HTMLDivElement | null>; labels: SceneLabel[] };
+// The breaker lies on timbers off to one side, pins toward the machine, so the
+// house only has to slew and reach for it.
+const BREAKER_STAND: Placement = { swing: -0.56, x: 6.1, y: BREAKER_REST, angle: 0 };
+const BUCKET_STAND = placementOf(POSES.display);
+const SWAP: Key[] = [
+  [0, arm(POSES.display)],
+  [0.5, arm(POSES.display)],
+  [1.15, arm(reachTo([6, 2.35], -1.5))],
+  [2.05, arm(reachTo([5.9, 1.75], -0.4), BREAKER_STAND.swing)],
+  [2.7, arm(reachTo([BREAKER_STAND.x, BREAKER_STAND.y], 0), BREAKER_STAND.swing)],
+  [3.1, arm(reachTo([BREAKER_STAND.x, BREAKER_STAND.y], 0), BREAKER_STAND.swing)],
+  [3.75, arm(reachTo([5.9, 2.3], -0.25), BREAKER_STAND.swing)],
+  [4.7, arm(POSES.parked, BREAKER_STAND.swing)],
+];
+const SWAP_END = 4.8;
+type Held = "bucket" | "none" | "breaker";
+const RELEASE = 0.45;
+const COUPLE = 2.95;
+const FULL_REACH = arm(reachTo([8.1, 2.9], -1.5));
+const BREAKER_REACH = arm(reachTo([7.4, 4], -1.3), BREAKER_STAND.swing);
 
 function matchLabels({ focus, documented }: Extract<SceneProps, { kind: "match" }>): SceneLabel[] {
   const labels: SceneLabel[] = [
-    { id: "ex014", at: CAB_TOP, title: EX014, detail: "Inspected 6 Oct", state: "ok" },
-    { id: "ex027", at: at(EX027_MATCH, CAB_TOP), title: EX027, detail: "Not inspected", state: "blocked" },
+    { id: "ex014", at: cabTop(PLACE_014).toArray(), title: EX014, detail: "Inspected 6 Oct", state: "ok" },
+    { id: "ex027", at: cabTop(PLACE_027).toArray(), title: EX027, detail: "Not inspected", state: "blocked" },
   ];
-  if (focus === "attachment") labels.push({ id: "at112", at: [BREAKER_STAND[0] + 0.25, 0.97, BREAKER_STAND[2]], title: BREAKER, detail: documented ? "Documented fit" : "Fit not checked", state: documented ? "ok" : undefined, lift: 24 });
+  if (focus === "attachment") labels.push({ id: "at112", at: [0, 1, 0], title: BREAKER, detail: documented ? "Documented fit" : "Fit not checked", state: documented ? "ok" : undefined, lift: 34 });
   return labels;
 }
 
-function MatchScene({ focus, machine, documented, onPick, layer, labels }: Extract<SceneProps, { kind: "match" }> & Layered) {
-  const specific = focus === "capability" || focus === "transport" || focus === "inspection" || (focus === "attachment" && machine === EX027);
-  const origin = specific && machine === EX027 ? EX027_MATCH : ORIGIN;
+// Tools only change hands while the coupler is sitting on their pins, so the
+// clock waits for the arm if it has to.
+function changeTool(machine: Machine, held: RefObject<Held>, clock: Progress, instant: boolean) {
+  const wanted: Held = clock.current < RELEASE ? "bucket" : clock.current < COUPLE ? "none" : "breaker";
+  if (instant) held.current = wanted;
+  else if (wanted !== held.current) {
+    const atBucket = held.current === "bucket" || (held.current === "none" && wanted === "bucket");
+    const next: Held = held.current === "none" ? wanted : "none";
+    if (near(heldTool(machine), atBucket ? BUCKET_STAND : BREAKER_STAND)) held.current = next;
+    else clock.current = atBucket ? RELEASE : COUPLE;
+  }
+  machine.tool = held.current === "breaker" ? "breaker" : "bucket";
+  machine.down = { ...(held.current !== "bucket" && { bucket: BUCKET_STAND }), ...(held.current !== "breaker" && { breaker: BREAKER_STAND }) };
+}
+
+function MatchScene({ focus, machine: chosen, documented, instant, onPick, layer, labels }: Extract<SceneProps, { kind: "match" }> & Layered) {
+  const entrance = useEntrance(instant, 2.4);
+  const swap = useTimeline(documented ? SWAP_END : 0, instant, entrance);
+  const held = useRef<Held>("bucket");
+  const ex014 = useRef(createMachine(POSES.transport, { place: PLACE_014 }));
+  const ex027 = useRef(createMachine(POSES.transport, { place: PLACE_027 }));
+  const anchors = useRef<Record<string, THREE.Vector3>>({});
+  const reach014 = useSpring(focus === "capability" && chosen === EX014 ? 1 : 0, instant, { time: 0.8 });
+  const reach027 = useSpring(focus === "capability" && chosen === EX027 ? 1 : 0, instant, { time: 0.8 });
+  useFrame((state, delta) => {
+    const seconds = entrance.current * 2.4;
+    const first = ex014.current;
+    const second = ex027.current;
+    changeTool(first, held, swap, instant);
+    const unfolding = entrance.current < 1 && !instant;
+    const working = unfolding ? poseAt(UNFOLD, seconds) : poseAt(SWAP, swap.current);
+    first.pace = second.pace = 0.6;
+    first.ground = second.ground = 0;
+    first.goal = mixGoal(working, held.current === "breaker" ? BREAKER_REACH : FULL_REACH, swap.current > 0 && swap.current < SWAP_END ? 0 : reach014.current.value);
+    second.goal = mixGoal(unfolding ? poseAt(UNFOLD, seconds - 0.35) : arm(POSES.display), FULL_REACH, reach027.current.value);
+    const moving = [first, second].map((machine) => driveArm(machine, delta, instant));
+    if (moving.includes(true)) state.invalidate();
+    anchors.current.at112 = toolPoint(first, first.down.breaker ?? heldTool(first), [0.4, 0.36]);
+  }, -1);
+
   const selection = (id: MachineId): Selection => {
-    if (id !== machine) return {};
+    if (id !== chosen) return {};
     if (focus === "attachment") return { coupler: true };
     if (focus === "capability") return { arm: true };
-    return {};
+    // The machine that can go is the starting point; only the one in question gets marked.
+    return id === EX027 ? { body: true } : {};
   };
   const pickPart = (id: MachineId) => (part: keyof Selection) => onPick(id, part === "coupler" || part === "tool" ? "attachment" : part === "arm" ? "capability" : undefined);
-  const coupler = useMemo<Point>(() => {
-    const frame = armFrame(POSES.display);
-    return [frame.toolPivot[0], frame.toolPivot[1] + 0.05, ARM_Z];
-  }, []);
+  const origin = chosen === EX027 ? (focus === "availability" ? TOWARD_027 : ORIGIN_027) : undefined;
   return (
     <>
-      <Studio extent={16} center={[4, 0, -2]} />
-      <Rig view={MATCH_VIEWS[focus]} origin={origin} labels={labels} layer={layer} />
-      <Ground />
-      <Excavator id={EX014} pose={POSES.display} tool="bucket" selection={selection(EX014)} onPick={pickPart(EX014)} />
-      <Excavator id={EX027} pose={POSES.display} tool="bucket" position={EX027_MATCH} selection={selection(EX027)} onPick={pickPart(EX027)} />
-      <StandaloneBreaker position={BREAKER_STAND} bracketSelected={focus === "attachment" && machine === EX014} onPick={() => onPick(EX014, "attachment")} />
-      <StateRing radius={5.2} state="ok" dashed={machine !== EX014} position={[1.6, 0, 0]} />
-      <StateRing radius={5.2} state="blocked" dashed position={[EX027_MATCH[0] + 1.6, 0, EX027_MATCH[2]]} />
-      {focus === "attachment" && machine === EX014 && <Path from={coupler} to={[BREAKER_STAND[0] - 0.1, 0.75, BREAKER_STAND[2]]} color={documented ? OK : INK} dashed={!documented} />}
-      {focus === "transport" && <group position={origin}><DashedOutline box={TRANSPORT_ENVELOPE} color={INK} /></group>}
+      <Studio extent={13} center={[5, 0, -2]} from={[0.5, 1.25, 0.9]} />
+      <StageFloor radius={34} center={[5, 0, -2]} cell={2} />
+      <group rotation-y={LINEUP}>
+        <BayLine x={[-2.7, 7.4]} z={[-2, 2]} color={OK} shown instant={instant} delay={0.5} />
+        <group rotation-y={BREAKER_STAND.swing}>
+          {[0.8, 1.62].map((along) => <group key={along} position={[BREAKER_STAND.x + along, 0, 0.15]}><Part geometry={TIMBER} material={M.timber} /></group>)}
+        </group>
+      </group>
+      <group position={ORIGIN_027} rotation-y={LINEUP}>
+        <BayLine x={[-2.7, 7.4]} z={[-2, 2]} color={BLOCKED} dashed shown instant={instant} delay={0.8} />
+      </group>
+      <Excavator id={EX014} machine={ex014} tools={["bucket", "breaker"]} selection={selection(EX014)} instant={instant} onPick={pickPart(EX014)} />
+      <Excavator id={EX027} machine={ex027} tools={["bucket"]} selection={selection(EX027)} instant={instant} onPick={pickPart(EX027)} />
+      <Rig view={MATCH_VIEWS[focus]} origin={origin} labels={labels} layer={layer} instant={instant} entrance={entrance} anchors={anchors} />
+      <Finish reach={0.6} />
     </>
   );
 }
 
-const DELIVERY = { yard: -19, transport: 0, quarry: 24 };
+/* 2. Prepare the delivery: one road from the yard to the quarry gate. */
+
+const YARD = { x: [-21, 13] as [number, number], z: [-6.6, 3.6] as [number, number] };
+const GATE_X = 19;
+const DELIVERY_QUARRY: QuarryArea = { x: [GATE_X, 38], z: [-9.5, 4.6], toe: -5.2, seed: 41 };
+const PAD = { x: [GATE_X + 1.2, GATE_X + 13.2] as [number, number], z: [-2.3, 2.3] as [number, number] };
+const clearRoad = (_: number, z: number) => Math.abs(z) > 2.9;
+const DRIVE = 13.6;
+
+// Seconds on the delivery clock.
+const T = { hook: 1.15, ramp: 1.9, climb: 2.5, up: 4.9, unhook: 5.55, loaded: 7, gate: 7.1, off: 7.2, there: 10.3 };
+
+const START = new THREE.Vector2(-16.3, -3.8);
+const ROUTE = new THREE.CubicBezierCurve(START, new THREE.Vector2(-13.2, -3.85), new THREE.Vector2(-13.6, 0), new THREE.Vector2(-10.6, 0));
+const ROUTE_LENGTH = ROUTE.getLength();
+const CLIMB = TRUCK.load + 10.6;
+const RAMP_FOOT = TRUCK.tail - Math.sqrt(TRUCK.ramp ** 2 - DECK_Y ** 2);
+const surfaceAt = (x: number) => DECK_Y * beat(x, RAMP_FOOT, TRUCK.tail);
+
+// Across the yard, square up behind the trailer, then up the ramps.
+function loadingPlace(progress: number): Place {
+  const travelled = progress * (ROUTE_LENGTH + CLIMB);
+  if (travelled < ROUTE_LENGTH) {
+    const point = ROUTE.getPointAt(travelled / ROUTE_LENGTH);
+    const ahead = ROUTE.getTangentAt(travelled / ROUTE_LENGTH);
+    return at(point.x, point.y, -Math.atan2(ahead.y, ahead.x));
+  }
+  const x = -10.6 + travelled - ROUTE_LENGTH;
+  const front = surfaceAt(x + 1.5);
+  const back = surfaceAt(x - 1.5);
+  return { x, y: (front + back) / 2, z: 0, heading: 0, incline: Math.atan2(front - back, 3) };
+}
+
+const SLING = 1.15;
+const HOOK_DROP = 0.3;
+const YARD_BREAKER = 7.5;
+const overBreaker = (x: number, centre: number) => arm(reachTo([x, centre + SLING + HOOK_DROP], -1.75));
+const CRADLE_CENTRE = TRUCK.cradleY + BREAKER_REST - DECK_Y;
+const LOADING: Key[] = [
+  [0, arm(POSES.display)],
+  [0.2, arm(POSES.display)],
+  [0.8, overBreaker(YARD_BREAKER, BREAKER_REST)],
+  [1.3, overBreaker(YARD_BREAKER, BREAKER_REST)],
+  [2.1, arm(reachTo([5.9, 3.9], -1.75))],
+  [4.5, arm(reachTo([5.9, 3.9], -1.75))],
+  [5.1, overBreaker(TRUCK.cradle - TRUCK.load, CRADLE_CENTRE)],
+  [5.7, overBreaker(TRUCK.cradle - TRUCK.load, CRADLE_CENTRE)],
+  [6.1, arm(reachTo([5.6, 3.4], -1.9))],
+  [6.6, arm(POSES.transport)],
+];
+const DUNNAGE = rbox([-0.4, 0.4], [0, TRANSPORT_DUNNAGE], [-0.5, 0.5], 0.015);
+const SLING_LEG = rod(0.016, 1, "y", [0, 0.5, 0], 8);
+
 const DELIVERY_VIEWS: Record<DeliveryFocus, View> = {
-  overview: { position: [2.5, 25, 50], target: [2.5, 1.6, -4], narrow: { position: [9, 10, 25], target: [1, 1.5, 0] } },
-  machine: { position: [-10.5, 6.5, 13], target: [-18, 1.6, 0] },
-  attachment: { position: [-10, 4, 10], target: [-14.2, 0.6, 3.2] },
-  transport: { position: [8, 8, 18], target: [0.5, 1.6, 0], narrow: { position: [10, 10, 27], target: [-0.5, 1.2, 0] } },
-  site: { position: [31, 10, 18], target: [23, 1, 0] },
+  overview: { position: [27.2, 19.4, 36.5], target: [6.9, 2.5, -2], narrow: { position: [43.5, 28.4, 36.2], target: [7.4, 3.7, -1.6] } },
+  machine: { position: [13, 5.6, 16], target: [1.8, 1.4, 0] },
+  attachment: { position: [5.6, 3.6, 8.6], target: [0, 0.5, 0] },
+  transport: { position: [17, 10.8, 26], target: [-0.6, 1.7, -0.8], narrow: { position: [25, 18, 29], target: [1.6, 3.5, -0.6] } },
+  site: { position: [GATE_X + 14.5, 9.5, 24], target: [GATE_X + 2.4, 1.1, -0.9], narrow: { position: [GATE_X + 21, 14, 26], target: [GATE_X + 0.6, 1.8, -0.9] } },
 };
+
+// Parts that ride on the truck are looked at wherever the truck will end up.
+function deliveryOrigin(focus: DeliveryFocus, transport: boolean, site: boolean): Point | undefined {
+  const shift = site ? DRIVE : 0;
+  if (focus === "machine") return transport ? [TRUCK.load + shift, DECK_Y, 0] : [START.x, 0, START.y];
+  if (focus === "attachment") return transport ? [TRUCK.cradle + shift, TRUCK.cradleY, 0] : [START.x + YARD_BREAKER, 0, START.y];
+  if (focus === "transport") return [shift, 0, 0];
+  return undefined;
+}
 
 function deliveryLabels({ transport, site }: Extract<SceneProps, { kind: "delivery" }>): SceneLabel[] {
   return [
-    { id: "yard", at: [DELIVERY.yard - 2, 3.1, -0.8], title: "Yard", detail: `${EX014} ready`, state: "ok" },
-    { id: "transport", at: [DELIVERY.transport + 1.2, 3.9, 0], title: TRANSPORT, detail: transport ? "Booked" : "Not booked", state: transport ? "ok" : undefined },
-    { id: "site", at: [DELIVERY.quarry - 1.5, 0.1, 2.2], title: "Quarry gate", detail: site ? "07:00–09:00" : "No time yet", state: site ? "ok" : undefined, lift: 44 },
+    { id: "yard", at: [-9.9, 4.7, -6.4], title: "Yard", detail: `${EX014} ready`, state: "ok", lift: 14 },
+    { id: "transport", at: [10.6, 3.6, 0], title: TRANSPORT, detail: transport ? "Booked" : "Not booked", state: transport ? "ok" : undefined },
+    { id: "site", at: [GATE_X + 2.3, 0.02, 3.9], title: "Quarry gate", detail: site ? "07:00–09:00" : "No time yet", state: site ? "ok" : undefined, lift: 16 },
   ];
 }
 
-function DeliveryScene({ focus, transport, site, onPick, layer, labels }: Extract<SceneProps, { kind: "delivery" }> & Layered) {
+type Load = { at: THREE.Vector3; heading: number; hung: boolean; sway: { x: Spring; z: Spring } };
+
+function driveTruck(truck: Truck, nod: Spring, speed: { current: number }, seconds: number, delta: number, instant: boolean) {
+  const arriving = 1 - easeOut(beat(seconds, 0, T.ramp));
+  const x = -42 * arriving + DRIVE * easeInOut(beat(seconds, T.off, T.there));
+  const now = (x - truck.x) / Math.max(0.001, frameTime(delta));
+  const push = instant || !truck.shown ? 0 : THREE.MathUtils.clamp((now - speed.current) * 0.004, -0.007, 0.007);
+  speed.current = instant || !truck.shown ? 0 : now;
+  truck.x = x;
+  truck.shown = seconds > 0;
+  truck.ramp = easeInOut(beat(seconds, T.ramp - 0.05, T.climb)) * (1 - easeInOut(beat(seconds, T.up + 0.4, T.up + 1.2)));
+  truck.lashed = beat(seconds, T.loaded - 0.7, T.loaded);
+  if (instant) { nod.value = 0; nod.velocity = 0; truck.nod = 0; return false; }
+  const moving = advance(nod, push, delta, 0.7, 0.55);
+  truck.nod = nod.value;
+  return moving;
+}
+
+const YARD_LOAD = toWorld(loadingPlace(0), new THREE.Vector3(YARD_BREAKER, BREAKER_REST, ARM_Z));
+const hookPoint = (machine: Machine) => toolPoint(machine, { ...heldTool(machine), angle: 0 }, [0, -HOOK_DROP]);
+
+// The breaker goes on first, slung from the bucket, and is set down on the
+// gooseneck. Like the coupler, the hook only lets go once the load is down.
+function carryBreaker(load: Load, machine: Machine, clock: Progress, truck: Truck, delta: number, instant: boolean) {
+  const loading = clock.current > T.climb;
+  const spot = loading ? scratch.set(truck.x + TRUCK.cradle, TRUCK.cradleY + BREAKER_REST + truck.nod * TRUCK.cradle, ARM_Z).clone() : YARD_LOAD;
+  const wanted = !instant && clock.current >= T.hook && clock.current < T.unhook;
+  const hook = hookPoint(machine);
+  if (instant) load.hung = false;
+  else if (wanted !== load.hung) {
+    if (Math.hypot(hook.x - spot.x, hook.z - spot.z, hook.y - SLING - spot.y) < 0.04) {
+      load.hung = wanted;
+      load.sway = { x: { value: hook.x, velocity: 0 }, z: { value: hook.z, velocity: 0 } };
+    } else clock.current = loading ? T.unhook : T.hook;
+  }
+  if (!load.hung) {
+    load.at.copy(spot);
+    load.heading = loading ? 0 : loadingPlace(0).heading;
+    return false;
+  }
+  // It trails the hook a little and swings back under it.
+  const swaying = [advance(load.sway.x, hook.x, delta, 0.8, 0.42), advance(load.sway.z, hook.z, delta, 0.8, 0.42)].includes(true);
+  const trail = (value: number, hooked: number) => hooked + THREE.MathUtils.clamp(value - hooked, -0.3, 0.3);
+  load.at.set(trail(load.sway.x.value, hook.x), hook.y - SLING, trail(load.sway.z.value, hook.z));
+  load.heading = machine.place.heading;
+  return swaying;
+}
+
+function DeliveryScene(props: Extract<SceneProps, { kind: "delivery" }> & Layered) {
+  const { focus, transport, site, instant, onPick, layer, labels } = props;
+  const entrance = useEntrance(instant, 2.2);
+  const clock = useTimeline(site ? T.there : transport ? T.loaded : 0, instant, entrance, T.loaded);
+  const machine = useRef(createMachine(POSES.display, { place: loadingPlace(0) }));
+  const truck = useRef<Truck>({ x: -42, ramp: 0, nod: 0, lashed: 0, shown: false });
+  const nod = useRef<Spring>({ value: 0, velocity: 0 });
+  const speed = useRef(0);
+  const load = useRef<Load>({ at: YARD_LOAD.clone(), heading: 0, hung: false, sway: { x: { value: 0, velocity: 0 }, z: { value: 0, velocity: 0 } } });
+  const anchors = useRef<Record<string, THREE.Vector3>>({ transport: new THREE.Vector3(10.6, 3.6, 0) });
+  const open = useRef(0);
+  const ghost = useRef(0);
+  const drawn = useRef(0);
+  const breaker = useRef<THREE.Group>(null);
+  const slings = useRef<(THREE.Group | null)[]>([]);
+  const dressing = useRef<THREE.Group>(null);
+  useFrame((state, delta) => {
+    const excavator = machine.current;
+    const rolling = driveTruck(truck.current, nod.current, speed, clock.current, delta, instant);
+    const seconds = clock.current;
+    const { x, nod: lean } = truck.current;
+    const base = loadingPlace(easeInOut(beat(seconds, T.climb, T.up)));
+    const riding = seconds >= T.loaded;
+    // It tracks the last few metres into its bay as the scene opens.
+    const roll = (1 - easeOut(beat(entrance.current, 0, 0.75))) * 3.2;
+    driveTo(excavator, { ...base, x: base.x + (riding ? x : 0) - (seconds === 0 ? roll : 0), y: base.y + (riding ? lean * base.x : 0), incline: base.incline + (riding ? lean : 0) }, delta);
+    const waiting = arm(reachTo([6.4, 2.3], -2));
+    excavator.goal = entrance.current < 1 && !instant ? (entrance.current < 0.5 ? waiting : arm(POSES.display)) : poseAt(LOADING, seconds);
+    excavator.pace = 0.5;
+    excavator.ground = seconds < 0.1 ? 0 : null;
+    const reaching = driveArm(excavator, delta, instant);
+    const swaying = carryBreaker(load.current, excavator, clock, truck.current, delta, instant);
+    open.current = easeInOut(beat(seconds, T.gate, T.gate + 1.5));
+    ghost.current = 1 - easeInOut(beat(seconds, 1.0, 1.7));
+    drawn.current = easeInOut(beat(entrance.current, 0.15, 0.95));
+    anchors.current.transport.set(10.6 + (seconds > T.ramp ? x : 0), 3.6, 0);
+    if (breaker.current) {
+      breaker.current.position.copy(load.current.at);
+      breaker.current.rotation.y = load.current.heading + Math.PI / 2;
+    }
+    const hook = hookPoint(excavator);
+    slings.current.forEach((sling, index) => {
+      if (!sling) return;
+      sling.visible = load.current.hung;
+      const along = index === 0 ? -0.75 : 0.5;
+      const turned = load.current.heading + Math.PI / 2;
+      const end = scratch.copy(load.current.at);
+      end.add(hook.clone().set(Math.cos(turned) * along, 0.24, -Math.sin(turned) * along));
+      sling.position.copy(end);
+      sling.scale.y = end.distanceTo(hook);
+      sling.quaternion.setFromUnitVectors(THREE.Object3D.DEFAULT_UP, hook.clone().sub(end).normalize());
+    });
+    if (dressing.current) { dressing.current.position.x = x; dressing.current.visible = truck.current.shown; }
+    if (rolling || reaching || swaying) state.invalidate();
+  }, -1);
+  const origin = useMemo(() => deliveryOrigin(focus, transport, site), [focus, transport, site]);
   return (
     <>
-      <Studio extent={34} center={[2, 0, 0]} />
-      <Rig view={DELIVERY_VIEWS[focus]} labels={labels} layer={layer} />
-      <Ground />
-      <Yard x={DELIVERY.yard} />
-      <Excavator id={EX014} pose={POSES.display} tool="bucket" position={[DELIVERY.yard - 2.5, 0.05, -0.5]} selection={focus === "machine" ? { body: true } : {}} onPick={() => onPick("machine")} />
-      <StandaloneBreaker position={[DELIVERY.yard + 3.3, 0.05, 3.2]} bracketSelected={focus === "attachment"} selected={focus === "attachment"} onPick={() => onPick("attachment")} />
-      <group position={[DELIVERY.transport, 0, 0]} {...pickHandlers(() => onPick("transport"))}>
-        <PlannedLoad transport={transport} selected={focus === "transport"} />
-      </group>
+      <Studio extent={27} center={[7, 0, -1]} from={[0.45, 1.2, 0.85]} />
+      <StageFloor radius={58} center={[8, -SECTION, -1]} cell={4} />
+      <YardSlab area={YARD} />
+      <Shed position={[-20.4, 0, -6.6]} />
+      <Fence from={[-8.8, -6.45]} to={[12.9, -6.45]} />
+      <Road x={[YARD.x[1], GATE_X]} half={3.6} />
+      <BayLine x={[TRUCK.tail - 1, TRUCK.nose + 0.5]} z={[-2, 2]} color="#e9e8e3" shown instant={instant} delay={0.3} />
       <group {...pickHandlers(() => onPick("site"))}>
-        <Quarry x={DELIVERY.quarry} pad={focus === "site" ? "selected" : site ? "confirmed" : "open"} />
+        <Quarry area={DELIVERY_QUARRY} clear={clearRoad} />
+        <Gate x={GATE_X} open={open} />
+        <Fence from={[GATE_X, -4]} to={[GATE_X, -5.2]} />
+        <Fence from={[GATE_X, 3.5]} to={[GATE_X, 4.55]} />
+        <BayFill {...PAD} selected={focus === "site"} shown={site || focus === "site"} instant={instant} />
+        <BayLine {...PAD} color={INK} dashed shown={!site} instant={instant} delay={0.8} />
+        <BayLine {...PAD} color={OK} shown={site} instant={instant} />
       </group>
-      <Path from={[DELIVERY.yard + 6.5, 0.03, 4.2]} to={[DELIVERY.transport - 9.2, 0.03, 4.2]} color={OK} />
-      <Path from={[DELIVERY.transport + 12.3, 0.03, 4.2]} to={[DELIVERY.quarry - 9, 0.03, 4.2]} color={site && transport ? OK : INK} dashed={!(site && transport)} />
+      <group {...pickHandlers(() => onPick("transport"))}>
+        <GhostTruck level={ghost} drawn={drawn} selected={focus === "transport"} instant={instant} />
+        <LowLoader truck={truck} selected={focus === "transport"} instant={instant} />
+        <group ref={dressing}>
+          {[-0.72, 0.48].map((z) => <group key={z} position={[TRUCK.cradle, TRUCK.cradleY, ARM_Z + z]} rotation-y={Math.PI / 2}><Part geometry={TIMBER} material={M.timber} /></group>)}
+          <group position={[TRUCK.load + 3.1, DECK_Y, 0.15]}><Part geometry={DUNNAGE} material={M.timber} /></group>
+        </group>
+      </group>
+      <Excavator id={EX014} machine={machine} tools={["bucket"]} selection={focus === "machine" ? { body: true } : {}} instant={instant} onPick={() => onPick("machine")} />
+      {[-0.72, 0.48].map((z) => <group key={z} position={[YARD_LOAD.x, 0, YARD_LOAD.z + z]} rotation-y={Math.PI / 2}><Part geometry={TIMBER} material={M.timber} /></group>)}
+      <group ref={breaker} {...pickHandlers(() => onPick("attachment"))}>
+        <group position={[-1.16, 0, -0.15]}><Breaker selected={focus === "attachment"} instant={instant} /></group>
+      </group>
+      {[0, 1].map((index) => <group key={index} ref={(group) => { slings.current[index] = group; }}><Part geometry={SLING_LEG} material={M.steel} /></group>)}
+      <Rig view={DELIVERY_VIEWS[focus]} origin={origin} labels={labels} layer={layer} instant={instant} entrance={entrance} anchors={anchors} />
+      <Finish reach={0.9} />
     </>
   );
 }
 
-const RENTAL_YARD_X = -24;
+/* 3. Manage the rental */
+
+const RENTAL_QUARRY: QuarryArea = { x: [-7.6, 10], z: [-9, 5.2], toe: -4.7, seed: 17 };
+const RENTAL_PLACE = at(-2.6, -0.4, -0.16);
+const RENTAL_YARD = { x: [14, 26.8] as [number, number], z: [-4.6, 5.2] as [number, number] };
+const PLACE_IN_YARD = at(17.6, 0.4, -0.16);
+const BOULDER_REACH = 6.15;
+const BOULDER_AT = toWorld(RENTAL_PLACE, new THREE.Vector3(BOULDER_REACH, 0, ARM_Z));
+const TIP = 2.45;
+const onBoulder = (offset: number, lift: number) => reachTo([BOULDER_REACH + offset, BOULDER_TOP + lift + TIP], -Math.PI / 2);
+const HELD_OFF = arm(POSES.parked, 0.5);
+const POISED = arm(reachTo([5.2, 4.4], -1.2), -0.4);
+const clearMachine = (x: number, z: number) => !(x > -6.4 && x < 8.4 && z > -2.9 && z < 3.4);
+
 const RENTAL_VIEWS: Record<RentalFocus, View> = {
-  ex014: { position: [12.5, 7, 14], target: [2.4, 1.6, -0.5] },
-  ex027: { position: [RENTAL_YARD_X + 8, 6.5, 12.5], target: [RENTAL_YARD_X, 1.6, 0] },
-  both: { position: [-11, 14, 39], target: [-11, 1.4, -1], narrow: { position: [16, 12, 30], target: [-12, 1, -3] } },
+  ex014: { position: [11.8, 8.9, 17], target: [2.2, 2.95, -0.5] },
+  ex027: { position: [29.4, 7.4, 17], target: [20, 1.7, 0.1] },
+  both: { position: [16, 14.4, 31.5], target: [10, 1.3, -0.9], narrow: { position: [33, 18.5, 36], target: [10.2, 2.6, -1.2] } },
 };
 
 function rentalLabels({ focus, conflict }: Extract<SceneProps, { kind: "rental" }>): SceneLabel[] {
-  const ex014At = at([-1, 0.03, 0], [CAB_TOP[0] * Math.cos(-0.25) + CAB_TOP[2] * Math.sin(-0.25), CAB_TOP[1], -CAB_TOP[0] * Math.sin(-0.25) + CAB_TOP[2] * Math.cos(-0.25)]);
-  const labels: SceneLabel[] = [{ id: "ex014", at: ex014At, title: `${EX014} · On rent`, detail: conflict ? "Booked again from 25 Oct" : "At the quarry", state: conflict ? "blocked" : "ok" }];
-  if (focus !== "ex014") labels.push({ id: "ex027", at: at([RENTAL_YARD_X - 1.5, 0.05, 0], CAB_TOP), title: EX027, detail: "In the yard, not inspected", state: "blocked", lift: focus === "both" ? 64 : 30 });
+  const labels: SceneLabel[] = [{ id: "ex014", at: cabTop(RENTAL_PLACE).toArray(), title: `${EX014} · On rent`, detail: conflict ? "Booked again from 25 Oct" : "At the quarry", state: conflict ? "blocked" : "ok" }];
+  if (focus !== "ex014") labels.push({ id: "ex027", at: cabTop(PLACE_IN_YARD).toArray(), title: EX027, detail: "In the yard, not inspected", state: "blocked", lift: focus === "both" ? 64 : 30 });
   return labels;
 }
 
-function RentalScene({ focus, onPick, layer, labels }: Extract<SceneProps, { kind: "rental" }> & Layered) {
+/* One working cycle: set the point down, hammer, ease off, then stand still long
+   enough that the page stops drawing until the next one. */
+const CYCLE = { contact: 1.5, blows: 1.7, end: 4.9 };
+const PAUSE_MS = 2800;
+// The arm holds still until the camera has started to settle.
+const SETTLING = 0.15;
+
+function useBreaking(working: boolean, instant: boolean, entrance: Progress) {
+  const cycle = useRef({ seconds: CYCLE.end, spot: 0 });
+  const timer = useRef(0);
+  const invalidate = useThree((state) => state.invalidate);
+  const begin = useCallback(() => {
+    cycle.current = { seconds: 0, spot: (cycle.current.spot + 1) % 3 };
+    invalidate();
+  }, [invalidate]);
+  useEffect(() => {
+    if (!working || instant) return;
+    begin();
+    return () => window.clearTimeout(timer.current);
+  }, [working, instant, begin]);
+  useFrame((state, delta) => {
+    if (instant || cycle.current.seconds >= CYCLE.end || entrance.current < SETTLING) return;
+    cycle.current.seconds = Math.min(CYCLE.end, cycle.current.seconds + frameTime(delta));
+    if (cycle.current.seconds < CYCLE.end) state.invalidate();
+    else if (working) timer.current = window.setTimeout(begin, PAUSE_MS);
+  }, -2);
+  return cycle;
+}
+
+type Cycle = { seconds: number; spot: number };
+
+// Puts the arm where the cycle has it, and shakes the machine while it hammers.
+function workBoulder(machine: Machine, { seconds, spot }: Cycle, { working, waiting, instant }: { working: boolean; waiting: boolean; instant: boolean }, delta: number) {
+  const offset = (spot - 1) * 0.09;
+  const hammer = beat(seconds, CYCLE.contact, CYCLE.contact + 0.12) * (1 - beat(seconds, CYCLE.contact + CYCLE.blows - 0.12, CYCLE.contact + CYCLE.blows));
+  const striking = working && hammer > 0 && !instant;
+  const down = seconds < CYCLE.contact + CYCLE.blows ? 0 : 0.16 * easeInOut(beat(seconds, CYCLE.contact + CYCLE.blows + 0.15, CYCLE.end - 1));
+  machine.goal = waiting ? POISED : working ? arm(onBoulder(offset, down)) : HELD_OFF;
+  machine.pace = working ? 0.7 : 1.1;
+  machine.ground = working ? null : 0;
+  const blow = Math.abs(Math.sin(seconds * 29));
+  machine.strike = striking ? blow * 0.07 * hammer : 0;
+  const moving = driveArm(machine, delta, instant);
+  if (striking) {
+    // Recoil travels back up the arm and into the tracks.
+    machine.joints.boom.value += blow * 0.0016 * hammer;
+    machine.joints.tool.value += Math.sin(seconds * 29) * 0.003 * hammer;
+    machine.rock.value += Math.sin(seconds * 58) * 0.0007 * hammer;
+  }
+  return moving;
+}
+
+function RentalScene({ focus, conflict, instant, onPick, layer, labels }: Extract<SceneProps, { kind: "rental" }> & Layered) {
+  const entrance = useEntrance(instant, 2.2);
+  const working = !conflict && focus === "ex014";
+  const cycle = useBreaking(working, instant, entrance);
+  const ex014 = useRef(createMachine(POISED, { place: RENTAL_PLACE, tool: "breaker", swing: POISED.swing }));
+  const ex027 = useRef(createMachine(POSES.display, { place: PLACE_IN_YARD }));
+  const anchors = useRef<Record<string, THREE.Vector3>>({});
+  const burst = useRef(CYCLE.end);
+  useFrame((state, delta) => {
+    const { seconds } = cycle.current;
+    const moving = workBoulder(ex014.current, cycle.current, { working, instant, waiting: !instant && entrance.current < SETTLING }, delta);
+    burst.current = working ? seconds - CYCLE.contact : CYCLE.end;
+    driveArm(ex027.current, delta, instant);
+    if (moving) state.invalidate();
+  }, -1);
   return (
     <>
-      <Studio extent={30} center={[-10, 0, 0]} />
-      <Rig view={RENTAL_VIEWS[focus]} labels={labels} layer={layer} />
-      <Ground />
-      <Quarry x={0} />
-      <Excavator id={EX014} pose={POSES.parked} tool="breaker" position={[-1, 0.03, 0]} rotation={-0.25} onPick={() => onPick("ex014")} />
-      <Yard x={RENTAL_YARD_X} />
-      <Excavator id={EX027} pose={POSES.display} tool="bucket" position={[RENTAL_YARD_X - 1.5, 0.05, 0]} selection={focus === "ex027" ? { body: true } : {}} onPick={() => onPick("ex027")} />
-      <StateRing radius={5.2} state="blocked" dashed position={[RENTAL_YARD_X + 0.1, 0, 0]} />
+      <Studio extent={18} center={[8, 0, -1]} from={[0.55, 1.1, 0.95]} />
+      <StageFloor radius={44} center={[7, -SECTION, -1]} cell={2} />
+      <Quarry area={RENTAL_QUARRY} clear={clearMachine} />
+      <Boulder position={BOULDER_AT.toArray()} />
+      <RockSpray at={[BOULDER_AT.x, BOULDER_TOP, BOULDER_AT.z]} burst={burst} blows={CYCLE.blows} />
+      <Excavator id={EX014} machine={ex014} tools={["breaker"]} instant={instant} onPick={() => onPick("ex014")} />
+      <YardSlab area={RENTAL_YARD} />
+      <Fence from={[14.2, -4.45]} to={[26.6, -4.45]} />
+      <Fence from={[26.65, -4.45]} to={[26.65, 5]} />
+      <group position={[PLACE_IN_YARD.x, 0, PLACE_IN_YARD.z]} rotation-y={PLACE_IN_YARD.heading}>
+        <BayLine x={[-2.6, 7.2]} z={[-2, 2]} color={BLOCKED} dashed shown={focus !== "ex014"} instant={instant} delay={0.4} />
+      </group>
+      <Excavator id={EX027} machine={ex027} tools={["bucket"]} selection={focus === "ex027" ? { body: true } : {}} instant={instant} onPick={() => onPick("ex027")} />
+      <Rig view={RENTAL_VIEWS[focus]} labels={labels} layer={layer} instant={instant} entrance={entrance} anchors={anchors} />
+      <Finish reach={0.7} />
     </>
   );
 }
 
+// Homepage tile: the breaker swings over, goes to work on a boulder and eases off.
+export function EquipmentTile({ playing }: TileProps) {
+  const story = useStory(playing, CYCLE.end + 0.4);
+  const machine = useRef(createMachine(POISED, { place: RENTAL_PLACE, tool: "breaker", swing: POISED.swing }));
+  const burst = useRef(0);
+  useFrame((state, delta) => {
+    const seconds = Math.max(0, story.current - 0.4);
+    if (workBoulder(machine.current, { seconds, spot: 1 }, { working: true, waiting: seconds === 0, instant: false }, delta)) state.invalidate();
+    burst.current = seconds - CYCLE.contact;
+  }, -1);
+  return (
+    <>
+      <Studio extent={14} center={[1.5, 0, -1]} from={[0.55, 1.1, 0.95]} />
+      <StageFloor radius={44} center={[1.5, -SECTION, -1]} cell={2} />
+      <TileCamera
+        wide={[{ position: [10.4, 8.8, 21.4], target: [-1.5, 3.7, -0.6] }, { position: [7.6, 7, 19.4], target: [-0.3, 3.5, -0.6] }]}
+        tall={[{ position: [14.5, 11.5, 28], target: [-0.2, 5.3, -0.6] }, { position: [10.5, 9.4, 26], target: [0.9, 4.9, -0.6] }]}
+        story={story} seconds={CYCLE.end}
+      />
+      <Finish reach={0.7} />
+      <Quarry area={RENTAL_QUARRY} clear={clearMachine} />
+      <Boulder position={BOULDER_AT.toArray()} />
+      <RockSpray at={[BOULDER_AT.x, BOULDER_TOP, BOULDER_AT.z]} burst={burst} blows={CYCLE.blows} />
+      <Excavator id={EX014} machine={machine} tools={["breaker"]} instant={false} />
+    </>
+  );
+}
+
+/* 4. Return it to service */
+
 const RETURN_VIEWS: Record<ReturnArea, View> = {
-  overall: { position: [11.5, 5.8, 13], target: [2, 1.6, 0] },
-  sidePanel: { position: [2.4, 2.5, 8.4], target: [0.45, 1.5, 1.2] },
-  attachment: { position: [11.5, 3.8, 8.5], target: [5, 1.5, 0.2] },
-  undercarriage: { position: [3.4, 1.4, 7.6], target: [0, 0.45, 1] },
-  meter: { position: [3.8, 3.2, -5.8], target: [0.8, 2.1, -0.8] },
+  overall: { position: [11.5, 6, 15.2], target: [2.15, 1.8, 0] },
+  sidePanel: { position: [2.3, 2.5, 6.7], target: [0.5, 1.68, 1.25] },
+  attachment: { position: [9.9, 3, 6.4], target: [5.4, 1.5, 0.15], narrow: { position: [10.4, 2.75, 7], target: [5.62, 1.2, 0.15] } },
+  undercarriage: { position: [4, 2.0, 8.6], target: [0.1, 0.72, 1] },
+  meter: { position: [-0.62, 2.5, -2.35], target: [0.94, 2.0, -0.5] },
 };
 
 const STAGE_CHIPS: { title: string; detail?: string; state?: "ok" | "blocked" }[] = [
@@ -1195,46 +722,60 @@ const STAGE_CHIPS: { title: string; detail?: string; state?: "ok" | "blocked" }[
   { title: "Ready for rental", state: "ok" },
 ];
 
-function returnLabels(area: ReturnArea, stage: number): SceneLabel[] {
-  const chip = STAGE_CHIPS[stage];
-  const status: SceneLabel = { id: "stage", at: CAB_TOP, title: chip.title, detail: chip.detail, state: chip.state, view: 1 };
-  return area === "overall" ? [status] : [...areaLabels(area)];
-}
-
-function areaLabels(area: ReturnArea): SceneLabel[] {
-  const breakerFrame = armFrame(POSES.parked);
-  const breakerAt: Point = [breakerFrame.toolPivot[0] + Math.cos(breakerFrame.toolAngle) * 1.2, breakerFrame.toolPivot[1] + Math.sin(breakerFrame.toolAngle) * 1.2, ARM_Z + 0.27];
+function returnLabels({ area, stage }: Extract<SceneProps, { kind: "return" }>): SceneLabel[] {
+  const breakerAt = toolPoint(createMachine(POSES.parked), placementOf(POSES.parked), [0.35, 0.3], 0.46).toArray() as Point;
+  const pair = (point: Point, before: Omit<SceneLabel, "id" | "at" | "view">, after: Omit<SceneLabel, "id" | "at" | "view">): SceneLabel[] => [
+    { id: "before", at: point, view: 0, ...before }, { id: "after", at: point, view: 1, ...after },
+  ];
   switch (area) {
-    case "sidePanel": return [
-      { id: "before", at: [0.72, 1.62, 1.28], title: "No marks", view: 0 },
-      { id: "after", at: [0.72, 1.62, 1.28], title: "Possible new mark", detail: "Inspector to check", view: 1 },
-    ];
-    case "attachment": return [
-      { id: "before", at: breakerAt, title: BREAKER, detail: "Fitted", view: 0 },
-      { id: "after", at: breakerAt, title: BREAKER, detail: "Back with the machine", state: "ok", view: 1 },
-    ];
-    case "undercarriage": return [
-      { id: "before", at: [0.4, 0.88, 1.3], title: "Tracks", view: 0 },
-      { id: "after", at: [0.4, 0.88, 1.3], title: "Tracks", detail: "No visible change", view: 1 },
-    ];
-    case "meter": return [
-      { id: "before", at: [1.04, 1.93, -0.45], title: "6,318 h", view: 0 },
-      { id: "after", at: [1.04, 1.93, -0.45], title: "6,421 h", view: 1 },
-    ];
-    default: return [];
+    case "sidePanel": return pair([0.72, 1.72, 1.28], { title: "No marks" }, { title: "Possible new mark", detail: "Inspector to check" });
+    case "attachment": return pair(breakerAt, { title: BREAKER, detail: "Fitted" }, { title: BREAKER, detail: "Back with the machine", state: "ok" });
+    case "undercarriage": return pair([0.4, 0.88, 1.3], { title: "Tracks" }, { title: "Tracks", detail: "No visible change" });
+    case "meter": return pair(METER_AT, { title: METER_AT_HANDOFF }, { title: METER_AT_RETURN });
+    default: return [{ id: "stage", at: CAB_TOP, view: 1, ...STAGE_CHIPS[stage] }];
   }
 }
 
-function ReturnScene({ area, stage, stacked, layer, labels }: Extract<SceneProps, { kind: "return" }> & Layered) {
-  const selection: Selection = area === "sidePanel" ? { sidePanel: true } : area === "attachment" ? { tool: true } : area === "undercarriage" ? { tracks: true } : area === "meter" ? { cab: true } : {};
+const AREA_PART: Record<ReturnArea, Selection> = { overall: {}, sidePanel: { sidePanel: true }, attachment: { tool: true }, undercarriage: { tracks: true }, meter: { meter: true } };
+
+// Keeps everything inside it to one of the two cameras.
+function OnLayer({ layer, children }: { layer: number; children: ReactNode }) {
+  const group = useRef<THREE.Group>(null);
+  useLayoutEffect(() => { group.current?.traverse((object) => object.layers.set(layer)); });
+  return <group ref={group}>{children}</group>;
+}
+
+function ReturnScene({ area, stage, stacked, instant, layer, labels }: Extract<SceneProps, { kind: "return" }> & Layered) {
+  const entrance = useEntrance(instant, 2.3);
+  const handoff = useRef(createMachine(reachTo([5, 2.9], -1.1), { tool: "breaker", place: at(-4, 0) }));
+  const returned = useRef(createMachine(reachTo([5, 2.9], -1.1), { tool: "breaker", place: at(-4, 0) }));
+  const door = useSpring(area === "meter" ? 1 : 0, instant, { time: 1.1, bounce: 0.12 });
+  const lid = useSpring(stage === 2 ? 1 : 0, instant, { time: 1.4, bounce: 0.1, delay: stage === 2 ? 0.35 : 0 });
+  useFrame((state, delta) => {
+    const roll = instant ? 0 : (1 - easeInOut(beat(entrance.current, 0, 0.62))) * 4;
+    const arrived = instant || entrance.current > 0.5;
+    const moving = [handoff.current, returned.current].map((machine) => {
+      driveTo(machine, at(-roll, 0), delta);
+      machine.goal = arm(arrived ? POSES.parked : reachTo([5, 2.9], -1.1));
+      machine.pace = 0.75;
+      machine.ground = 0;
+      machine.door = door.current.value;
+      return driveArm(machine, delta, instant);
+    });
+    returned.current.lid = lid.current.value;
+    if (moving.includes(true)) state.invalidate();
+  }, -1);
   return (
     <>
-      <Studio extent={14} center={[SPLIT_OFFSET / 2, 0, 0]} />
-      <SplitRig view={RETURN_VIEWS[area]} stacked={stacked} labels={labels} layer={layer} />
-      <Ground size={320} />
-      <Excavator id={EX014} pose={POSES.parked} tool="breaker" selection={selection} />
-      <Excavator id={EX014} pose={POSES.parked} tool="breaker" position={[SPLIT_OFFSET, 0, 0]} selection={selection} mark />
-      {stage >= 2 && <StateRing radius={5.4} state={stage === 2 ? "blocked" : "ok"} dashed={stage === 2} position={[SPLIT_OFFSET + 1.8, 0, 0]} />}
+      <Studio extent={8.5} center={[1.8, 0, 0]} from={[0.6, 1.1, 0.9]} ambient={0.72} />
+      <StageFloor radius={30} center={[2, 0, 0]} cell={2} />
+      <Excavator id={EX014} machine={handoff} tools={["breaker"]} hours={METER_AT_HANDOFF} selection={AREA_PART[area]} instant={instant} layer={1} />
+      <Excavator id={EX014} machine={returned} tools={["breaker"]} hours={METER_AT_RETURN} selection={AREA_PART[area]} worn instant={instant} layer={2} />
+      <OnLayer layer={2}>
+        <BayLine x={[-2.6, 6.8]} z={[-1.9, 1.9]} color={BLOCKED} dashed shown={area === "overall" && stage === 2} instant={instant} />
+        <BayLine x={[-2.6, 6.8]} z={[-1.9, 1.9]} color={OK} shown={area === "overall" && stage >= 3} instant={instant} />
+      </OnLayer>
+      <SplitRig view={RETURN_VIEWS[area]} stacked={stacked} labels={labels} layer={layer} instant={instant} entrance={entrance} />
     </>
   );
 }
@@ -1263,11 +804,11 @@ function labelsFor(props: SceneProps): SceneLabel[] {
     case "match": return matchLabels(props);
     case "delivery": return deliveryLabels(props);
     case "rental": return rentalLabels(props);
-    case "return": return returnLabels(props.area, props.stage);
+    case "return": return returnLabels(props);
   }
 }
 
-export default function ExcavatorScene(props: SceneProps): ReactNode {
+export default function ExcavatorScene(props: SceneProps) {
   const layer = useRef<HTMLDivElement>(null);
   const labels = labelsFor(props);
   return (
@@ -1276,12 +817,11 @@ export default function ExcavatorScene(props: SceneProps): ReactNode {
         frameloop={props.active ? "demand" : "never"}
         shadows="percentage"
         dpr={[1, 2]}
-        camera={{ fov: 24, near: 0.1, far: 400, position: [14, 9, 16] }}
-        gl={{ antialias: true, alpha: true, powerPreference: "low-power", toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 0.92 }}
+        camera={{ fov: 24, near: 2, far: 170, position: [14, 9, 16] }}
+        gl={{ antialias: true, alpha: true, powerPreference: "low-power", toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 1 }}
         style={{ position: "absolute", inset: 0 }}
         aria-hidden="true"
       >
-        <fog attach="fog" args={[GROUND, 60, 160]} />
         <SceneContent {...props} layer={layer} labels={labels} />
         <Ready onReady={props.onReady} />
       </Canvas>
@@ -1289,4 +829,3 @@ export default function ExcavatorScene(props: SceneProps): ReactNode {
     </>
   );
 }
-

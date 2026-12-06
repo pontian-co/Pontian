@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type CSSPrope
 import { ArrowRight, RotateCcw } from "lucide-react";
 import styles from "./property-services.module.css";
 import { InteractionCue } from "./interaction-cue";
-import { ANCHORS, PIN_ANCHORS, SIDE_FENCE, STOP_ANCHORS, type Area, type AreaState, type SceneInput, type SceneLabel, type StopId } from "./property-services-model";
+import { ANCHORS, PATIO_FROM_FRONT, PIN_ANCHORS, SIDE_FENCE, STOP_ANCHORS, type Area, type AreaState, type SceneInput, type SceneLabel, type StopId } from "./property-services-model";
 
 const PropertyScene = dynamic(() => import("./property-services-scene"), { ssr: false });
 
@@ -51,9 +51,9 @@ function Example({ title, children, situation, finding, next, findingLabel = "Fi
   );
 }
 
-/* Live 3D with a static fallback, following the Equipment Rental pattern:
-   the scene loads near the viewport, renders only while visible, and the
-   2D drawing stays for reduced motion and browsers without WebGL. */
+/* Live 3D with a static fallback: the scene loads near the viewport, renders
+   only while visible, and shows finished states without moving under reduced
+   motion. The 2D drawing stays for browsers without WebGL. */
 
 function subscribeToMotion(update: () => void) {
   const media = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -90,13 +90,13 @@ function PropertyView({ scene, fallback, label, onModel }: { scene: SceneInput; 
     visibleObserver.observe(element);
     return () => { nearObserver.disconnect(); visibleObserver.disconnect(); };
   }, []);
-  const live = near && webgl && !reduced;
+  const live = near && webgl;
   const showing = live && ready;
   useEffect(() => { onModel?.(showing); }, [showing, onModel]);
   return (
     <div ref={ref} className={styles.viewport} role="img" aria-label={label}>
       <div className={styles.fallback} data-hidden={live && ready} aria-hidden="true">{fallback}</div>
-      {live && <PropertyScene {...scene} active={visible} onReady={() => setReady(true)} />}
+      {live && <PropertyScene {...scene} active={visible} instant={reduced} onReady={() => setReady(true)} />}
     </div>
   );
 }
@@ -118,7 +118,8 @@ const PLAN_FENCE: Point[][] = [
 const PLAN_POSTS = PLAN_FENCE.flatMap((run) => run.slice(1).flatMap((end, index) => {
   const start = run[index];
   const steps = Math.max(1, Math.round(Math.hypot(end[0] - start[0], end[1] - start[1]) / 23));
-  return Array.from({ length: steps + 1 }, (_, step) => [start[0] + ((end[0] - start[0]) * step) / steps, start[1] + ((end[1] - start[1]) * step) / steps] as Point);
+  // Corners belong to the run that ends on them, so no post is drawn twice.
+  return Array.from({ length: steps + 1 }, (_, step) => step).slice(index === 0 ? 0 : 1).map((step) => [start[0] + ((end[0] - start[0]) * step) / steps, start[1] + ((end[1] - start[1]) * step) / steps] as Point);
 }));
 const PLAN_SLABS = Array.from({ length: 10 }, (_, index) => 66 + index * 13.4);
 const HOUSE_OUTLINE = "150,90 330,90 330,176 215,176 215,200 150,200";
@@ -433,10 +434,10 @@ export function ScopeTheWork() {
   const photo = PHOTO_FOR[areas[0]];
   const states: Partial<Record<Area, AreaState>> = { driveway: "scope", patio: "scope", fence: "excluded", path: approved ? "plain" : "open" };
   const labels: SceneLabel[] = [
-    { id: "driveway", at: ANCHORS.driveway, title: "Driveway", detail: approved ? "Approved" : "Proposed", state: "ok" },
+    { id: "driveway", at: ANCHORS.driveway, title: "Driveway", detail: approved ? "Approved" : "Proposed", state: "ok", drop: true },
     { id: "patio", at: ANCHORS.patio, title: "Rear patio", detail: approved ? "Approved" : "Proposed", state: "ok" },
     { id: "fence", at: ANCHORS.fence, title: "Painted fence", detail: approved ? "Excluded" : "Leave it alone", state: "blocked", lift: 26 },
-    { id: "path", at: ANCHORS.path, title: "Side path", detail: approved ? "Not included" : "Ask the customer" },
+    { id: "path", at: ANCHORS.path, title: "Side path", detail: approved ? "Not included" : "Ask the customer", drop: true },
   ];
   const pick = (area: Area) => {
     const index = NOTE.findIndex((entry) => entry.areas.includes(area));
@@ -457,7 +458,7 @@ export function ScopeTheWork() {
           <PropertyView
           label={`3D model of the fictional Alder Lane property. ${approved ? "Customer-approved scope" : "Draft scope"}: driveway and rear patio in, painted fence excluded, side path ${approved ? "not included" : "to confirm"}.`}
           onModel={setModel}
-          scene={{ view: "wide", states, selected: areas, labels, onPick: pick }}
+          scene={{ kind: "scope", view: "wide", states, selected: areas, labels, approved, onPick: pick }}
           fallback={<PropertyPlan states={states} selected={areas} labels={["driveway", "patio", "fence", "path"]} />}
         />
         </div>
@@ -495,7 +496,7 @@ const QUESTIONS: CrewQuestion[] = [
     source: "Approved estimate, 6 May · side-path request still unapproved",
     focus: "path",
     view: "side",
-    chip: { id: "answer", at: ANCHORS.path, title: "Side path", detail: "Not in today’s job", state: "blocked" },
+    chip: { id: "answer", drop: true, at: ANCHORS.path, title: "Side path", detail: "Not in today’s job", state: "blocked" },
   },
   {
     question: "What did we do last time?",
@@ -504,7 +505,7 @@ const QUESTIONS: CrewQuestion[] = [
     source: "Service record, 12 October last year",
     focus: "driveway",
     view: "front",
-    chip: { id: "answer", at: ANCHORS.driveway, title: "Last visit, 12 Oct", detail: "Driveway only" },
+    chip: { id: "answer", drop: true, at: ANCHORS.driveway, title: "Last visit, 12 Oct", detail: "Driveway only" },
   },
   {
     question: "Customer wants the side path too. Can we?",
@@ -513,7 +514,7 @@ const QUESTIONS: CrewQuestion[] = [
     source: "Approved estimate, 6 May · no approved change",
     focus: "path",
     view: "side",
-    chip: { id: "answer", at: ANCHORS.path, title: "Side path", detail: "Needs office confirmation" },
+    chip: { id: "answer", drop: true, at: ANCHORS.path, title: "Side path", detail: "Needs office confirmation" },
   },
 ];
 
@@ -530,8 +531,8 @@ export function EquipTheCrew() {
   const labels: SceneLabel[] = [
     question.chip,
     { id: "gate", at: ANCHORS.gate, title: "Side gate", detail: "Way in", lift: 22 },
-    { id: "fence", at: SIDE_FENCE, title: "Painted fence", detail: "Leave it alone", state: "blocked", lift: 22, minor: true },
-    ...(question.focus === "driveway" ? [] : [{ id: "patio", at: ANCHORS.patio, title: "Rear patio", detail: "Today", state: "ok" as const, minor: true }]),
+    { id: "fence", at: SIDE_FENCE, title: "Painted fence", detail: "Leave it alone", state: "blocked", lift: 24, drop: true, minor: true },
+    ...(question.focus === "driveway" ? [] : [{ id: "patio", at: PATIO_FROM_FRONT, title: "Rear patio", detail: "Today", state: "ok" as const, minor: true }]),
   ];
   return (
     <Example
@@ -546,7 +547,7 @@ export function EquipTheCrew() {
       <div className={styles.stage}>
         <PropertyView
           label={`3D view of the side of the fictional Alder Lane property, showing the side path, side gate and painted fence. ${question.answer}`}
-          scene={{ view: question.view, states, selected: [question.focus], labels }}
+          scene={{ kind: "crew", view: question.view, states, selected: [question.focus], labels, approved: true }}
           fallback={<PropertyPlan states={states} selected={[question.focus]} labels={["driveway", "patio", "fence", "gate", "path"]} />}
         />
         <div className={styles.side}>
@@ -587,7 +588,7 @@ export function ReviewTheResult() {
   const states: Partial<Record<Area, AreaState>> = { driveway: "scope", patio: "scope" };
   const labels: SceneLabel[] = [
     work === "driveway"
-      ? { id: "driveway", at: PIN_ANCHORS.driveway, title: "Driveway", detail: "Before and after", state: "ok", lift: 24 }
+      ? { id: "driveway", at: PIN_ANCHORS.driveway, title: "Driveway", detail: "Before and after", state: "ok", lift: 18, drop: true }
       : { id: "patio", at: PIN_ANCHORS.patio, title: "Rear patio", detail: patioDone ? "Before and after" : "No after photo", state: patioDone ? "ok" : "blocked", lift: 24 },
   ];
   return (
@@ -606,7 +607,7 @@ export function ReviewTheResult() {
             ? "3D view of the fictional Alder Lane driveway, with before and after photos on the record."
             : `3D view of the fictional Alder Lane rear patio. ${patioDone ? "Before and after photos are on the record." : "There is a before photo and no after photo."}`}
           onModel={setModel}
-          scene={{ view: work === "driveway" ? "front" : "back", states, selected: [work], labels, pins: [{ id: work, state: work === "driveway" || patioDone ? "ok" : "blocked" }], onPick: (area) => { if (area === "driveway" || area === "patio") setWork(area); } }}
+          scene={{ kind: "review", view: work === "driveway" ? "front" : "back", states, selected: [work], labels, approved: true, pins: [{ id: "driveway", state: "ok" }, { id: "patio", state: patioDone ? "ok" : "blocked", reviewed: step === REVIEW.length - 1 }], onPick: (area) => { if (area === "driveway" || area === "patio") setWork(area); } }}
           fallback={<PropertyPlan states={states} selected={[work]} labels={["driveway", "patio"]} />}
         />
         </div>
@@ -677,7 +678,7 @@ export function PlanTheNextVisit() {
           <PropertyView
           label="3D view of the fictional Alder Lane property and two nearby properties on side roads, with a draft route: Birch Road first, then Alder Lane, then Cedar Court."
           onModel={setModel}
-          scene={{ view: selected ?? "street", states, selected: [], labels, neighbourhood: true, stop: selected, onPickStop: choose }}
+          scene={{ kind: "route", view: selected ?? "street", states, selected: [], labels, approved: true, stop: selected, onPickStop: choose }}
           fallback={<AreaMap selected={selected} />}
         />
         </div>

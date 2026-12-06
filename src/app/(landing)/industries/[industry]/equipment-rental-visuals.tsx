@@ -70,20 +70,20 @@ function useWidth<T extends HTMLElement>() {
   return { ref, width };
 }
 
-type SceneInput = SceneProps extends infer P ? (P extends unknown ? Omit<P, "onReady" | "active"> : never) : never;
+type SceneInput = SceneProps extends infer P ? (P extends unknown ? Omit<P, "onReady" | "active" | "instant"> : never) : never;
 
 function MachineView({ scene, fallback, label, className = "", onModel, children }: { scene: SceneInput; fallback: ReactNode; label: string; className?: string; onModel?: (live: boolean) => void; children?: ReactNode }) {
-  const reduced = useReducedMotion();
+  const instant = useReducedMotion();
   const webgl = useSyncExternalStore(noSubscription, hasWebGL, () => false);
   const { ref, near, visible } = useViewportPresence<HTMLDivElement>();
   const [ready, setReady] = useState(false);
-  const live = near && webgl && !reduced;
+  const live = near && webgl;
   const showing = live && ready;
   useEffect(() => { onModel?.(showing); }, [showing, onModel]);
   return (
     <div ref={ref} className={`${styles.viewport} ${className}`} role="img" aria-label={label}>
       <div className={styles.fallback} data-hidden={live && ready} aria-hidden="true">{fallback}</div>
-      {live && <ExcavatorScene {...(scene as SceneProps)} active={visible} onReady={() => setReady(true)} />}
+      {live && <ExcavatorScene {...(scene as SceneProps)} active={visible} instant={instant} onReady={() => setReady(true)} />}
       {children}
     </div>
   );
@@ -91,7 +91,7 @@ function MachineView({ scene, fallback, label, className = "", onModel, children
 
 type Step = { label: string; text: string };
 
-function useSequence(count: number, onChange: (step: number) => void) {
+function useSequence(count: number, onChange: (step: number) => void, dwell = 4200) {
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState(false);
   const go = (next: number) => {
@@ -109,9 +109,9 @@ function useSequence(count: number, onChange: (step: number) => void) {
   });
   useEffect(() => {
     if (!playing) return;
-    const timer = setTimeout(advance, 4200);
+    const timer = setTimeout(advance, dwell);
     return () => clearTimeout(timer);
-  }, [playing, step]);
+  }, [playing, step, dwell]);
   return {
     step,
     playing,
@@ -326,6 +326,9 @@ const DELIVERY_STEPS: Step[] = [
 ];
 const DELIVERY_STEP_FOCUS: DeliveryFocus[] = ["overview", "transport", "site"];
 
+// Long enough for the truck to arrive and be loaded before the example moves on.
+const LOADING_TIME = 7600;
+
 type DeliveryCheck = { id: Exclude<DeliveryFocus, "overview">; label: string; status: string; done: boolean; detail: string };
 
 function deliveryChecks(transport: boolean, site: boolean): DeliveryCheck[] {
@@ -357,7 +360,7 @@ function DeliveryFallback({ transport, site }: { transport: boolean; site: boole
 export function PrepareDelivery() {
   const [model, setModel] = useState(false);
   const [focus, setFocus] = useState<DeliveryFocus>("overview");
-  const sequence = useSequence(DELIVERY_STEPS.length, (step) => setFocus(DELIVERY_STEP_FOCUS[step]));
+  const sequence = useSequence(DELIVERY_STEPS.length, (step) => setFocus(DELIVERY_STEP_FOCUS[step]), LOADING_TIME);
   const transport = sequence.step >= 1;
   const site = sequence.step >= 2;
   const checks = deliveryChecks(transport, site);
@@ -594,8 +597,8 @@ export function ReturnToService() {
           label={`${EX014} at handoff and on return, side by side. The return view shows a possible new mark on the side panel. Status: ${current.label}.`}
         >
           <div className={styles.splitLabels} data-stacked={stacked} aria-hidden="true">
-            <span>At handoff <em>{RENTAL_START}</em></span>
-            <span>On return</span>
+            <span><b>At handoff <em>{RENTAL_START}</em></b></span>
+            <span><b>On return</b></span>
           </div>
         </MachineView>
       </div>

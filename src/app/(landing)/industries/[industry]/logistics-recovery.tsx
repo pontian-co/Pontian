@@ -29,7 +29,7 @@ export function DisruptionRecovery() {
     const unresolved = item.shipment === "KV-2045" || (mode === "original" && fromVehicleA.has(item.shipment));
     return [item.key, unresolved ? "blocking" : "none"];
   })) as Record<string, SceneTone>;
-  const anchor = `${option}-1`;
+  const anchor = option === "KV-2044" ? "KV-2044-2" : "KV-2045-1";
   const marks = free.map((slot) => slotMark(slot.row, slot.lane, mode === "recovery" && option === "KV-2045" ? "alert" : "ok"));
   const spaces = `${free.length} ${free.length === 1 ? "space" : "spaces"} free on Vehicle B`;
   const chip: SceneChip = mode === "original"
@@ -86,6 +86,7 @@ export function DisruptionRecovery() {
             onSelect={(shipment) => { if (shipment === "KV-2044" || shipment === "KV-2045") setOption(shipment); }}
             cameras={false}
             initialView="overhead"
+            arrival="loading"
             onModel={setModel}
           />
         </div>

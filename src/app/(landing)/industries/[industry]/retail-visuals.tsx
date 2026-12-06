@@ -11,7 +11,7 @@ import {
   forecastOf, location, shelfCounts, type ProductId, type StockOption,
 } from "./retail-data";
 import {
-  BRIEFING_ANCHORS, BRIEFING_SIDES, BriefingElevation, COLORS, INCOMING_CARTON, REORDER_CARTON, STOCK_ANCHOR_Y, STOCK_BAY_X, StockElevation,
+  BRIEFING_ANCHORS, BRIEFING_NARROW, BRIEFING_SIDES, BriefingElevation, COLORS, INCOMING_CARTON, REORDER_CARTON, STOCK_ANCHOR_Y, STOCK_BAY_X, StockElevation,
   type BriefingFocus, type ShelfLabel,
 } from "./retail-shelf";
 
@@ -118,9 +118,9 @@ function Glyph({ product, size = 24 }: { product: ProductId; size?: number }) {
     <svg className={styles.glyph} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={ink} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
       {(product === "house" || product === "reserve") && (
         <>
-          <path d="M7.5 2.75h9l1.75 4.5V20.5a.75.75 0 0 1-.75.75h-11a.75.75 0 0 1-.75-.75V7.25z" fill={product === "house" ? COLORS.kraft : COLORS.charcoal} />
+          <path d="M7.5 2.75h9l1.75 4.5V20.5a.75.75 0 0 1-.75.75h-11a.75.75 0 0 1-.75-.75V7.25z" fill={COLORS[product]} />
           <path d="M5.75 7.25h12.5" />
-          <rect x="7.5" y="11" width="9" height="5" fill={product === "house" ? COLORS.kraftLabel : COLORS.charcoalLabel} strokeWidth="1" />
+          <rect x="7.5" y="11" width="9" height="5" fill={product === "house" ? COLORS.houseLabel : COLORS.reserveLabel} strokeWidth="1" />
         </>
       )}
       {product === "brewer" && (
@@ -200,11 +200,12 @@ function briefingLabels(focus: BriefingFocus): ShelfLabel[] {
       id: item.id,
       at: BRIEFING_ANCHORS[item.product],
       side: BRIEFING_SIDES[item.product],
+      narrow: BRIEFING_NARROW[item.product],
       title: PRODUCTS[item.product].short,
       detail: item.reason,
       state: focus === item.id ? "selected" : "ok",
     })),
-    { id: "owned", at: BRIEFING_ANCHORS.brewer, side: BRIEFING_SIDES.brewer, title: "Brewer", detail: "Already owned", state: "blocked" },
+    { id: "owned", at: BRIEFING_ANCHORS.brewer, side: BRIEFING_SIDES.brewer, narrow: BRIEFING_NARROW.brewer, title: "Brewer", detail: "Already owned", state: "blocked" },
   ];
 }
 
@@ -568,6 +569,9 @@ const harborForecast = forecastOf(harbor);
 
 const STOCK_SHORT = { harbor: "Harbor", market: "Market", riverside: "Riverside" } as const;
 
+// Below the cartons on a phone, clear of the stock on the shelves.
+const CARTON_NARROW: NonNullable<ShelfLabel["narrow"]> = { side: "bottom", lead: 30 };
+
 function stockLabels(option: StockOption, counts: ReturnType<typeof shelfCounts>): ShelfLabel[] {
   const filled = counts.harbor >= harborForecast.expected;
   const top = (id: "harbor" | "market" | "riverside") => [STOCK_BAY_X[id], STOCK_ANCHOR_Y, 0.2] as [number, number, number];
@@ -583,9 +587,9 @@ function stockLabels(option: StockOption, counts: ReturnType<typeof shelfCounts>
     },
     { id: "market", at: top("market"), side: "top", title: STOCK_SHORT.market, detail: `${counts.market} bags`, note: counts.market < market.stock ? `keeps ${market.reserve}` : `${MARKET_SPARE} spare` },
     { id: "riverside", at: top("riverside"), side: "top", title: STOCK_SHORT.riverside, detail: `${counts.riverside} bags`, note: "covers its forecast" },
-    { id: "incoming", at: [INCOMING_CARTON.at[0], INCOMING_CARTON.size[1] + 0.04, INCOMING_CARTON.at[2]], side: "top", title: `${riverside.incoming} incoming`, detail: `${riverside.incomingDays} days`, lead: 16 },
+    { id: "incoming", at: [INCOMING_CARTON.at[0], INCOMING_CARTON.size[1] + 0.04, INCOMING_CARTON.at[2]], side: "top", title: `${riverside.incoming} incoming`, detail: `${riverside.incomingDays} days`, lead: 16, narrow: CARTON_NARROW },
   ];
-  if (option === "reorder") labels.push({ id: "reorder", at: [REORDER_CARTON.at[0], REORDER_CARTON.size[1] + 0.04, REORDER_CARTON.at[2]], side: "top", title: `${REORDER.quantity} ordered`, detail: `${REORDER.leadDays} days`, state: "ok", lead: 16 });
+  if (option === "reorder") labels.push({ id: "reorder", at: [REORDER_CARTON.at[0], REORDER_CARTON.size[1] + 0.04, REORDER_CARTON.at[2]], side: "top", title: `${REORDER.quantity} ordered`, detail: `${REORDER.leadDays} days`, state: "ok", lead: 16, narrow: { ...CARTON_NARROW, lead: CARTON_NARROW.lead + 13 } });
   return labels;
 }
 

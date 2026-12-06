@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import styles from "./retail.module.css";
 import { HARBOR_HOUSE_BLEND, LOCATIONS, REORDER, TRANSFER, location, type LocationId, type ProductId, type StockOption } from "./retail-data";
 
@@ -12,24 +12,25 @@ import { HARBOR_HOUSE_BLEND, LOCATIONS, REORDER, TRANSFER, location, type Locati
 
 export type Vec3 = [number, number, number];
 
-export const BAG = { width: 0.112, depth: 0.072, body: 0.17, fold: 0.032 };
+export const BAG = { width: 0.114, depth: 0.076, body: 0.186, fold: 0.052 };
 export const BAG_HEIGHT = BAG.body + BAG.fold;
-export const BAY = { width: 1.34, depth: 0.4, height: 1.6, plinth: 0.106, shelf: 0.024, levels: [0.13, 0.47, 0.81, 1.15], slots: 10, pitch: 0.126, header: [1.44, 1.6] as const };
-const FRONT_Z = BAY.depth / 2 - 0.055;
-// Far enough behind the front row that a high camera shows the second nine bags.
-const BACK_Z = FRONT_Z - 0.16;
+export const BAY = { width: 1.34, depth: 0.4, height: 1.6, plinth: 0.1, shelf: 0.03, levels: [0.13, 0.47, 0.81, 1.15], slots: 10, pitch: 0.126, header: [1.46, 1.6] as const };
+// Set back from the edge, which leaves room for a chosen product to step forward.
+const FRONT_Z = 0.075;
+const BACK_Z = FRONT_Z - 0.115;
+export const STEP_FORWARD = 0.062;
 
 export const COLORS = {
-  kraft: "#c4a477",
-  kraftLabel: "#f4efe5",
-  charcoal: "#35322f",
-  charcoalLabel: "#ebe6dc",
+  house: "#e6dccb",
+  houseLabel: "#8a5230",
+  reserve: "#3c3734",
+  reserveLabel: "#efe8db",
   ceramic: "#f1f0ec",
   stoneware: "#aaa59c",
-  oak: "#d8c8a6",
-  steel: "#3c3f41",
-  panel: "#dcdcd9",
-  card: "#cdb48b",
+  oak: "#c4a37b",
+  steel: "#303436",
+  panel: "#a9b6bb",
+  card: "#c69d6b",
   ink: "#17191a",
   select: "#fed603",
   ok: "#007dfe",
@@ -56,29 +57,37 @@ export const BRIEFING_BAGS: BriefingBag[] = [
   ...Array.from({ length: location("harbor").stock }, (_, index): BriefingBag => ({
     key: `reserve-${index}`,
     product: "reserve",
-    at: [column(index), BAY.levels[1], FRONT_Z],
+    at: [column(index, location("harbor").stock), BAY.levels[1], FRONT_Z],
   })),
 ];
 
-export const BREWER_AT: Vec3 = [-0.4, BAY.levels[3], 0.06];
-export const BREWER_BOXES: Vec3[] = [-0.46, -0.26, -0.06].map((x): Vec3 => [x, BAY.levels[0], 0.02]);
-export const TASTING_AT: Vec3 = [0.3, BAY.levels[3], 0.07];
+export const BREWER_AT: Vec3 = [-0.4, BAY.levels[3], 0.04];
+export const BREWER_BOX = { width: 0.17, height: 0.2 };
+export const BREWER_BOXES: Vec3[] = [-0.46, -0.23, 0, 0.23, 0.46].map((x): Vec3 => [x, BAY.levels[0], 0.02]);
+export const TASTING_AT: Vec3 = [0.27, BAY.levels[3], 0.05];
 export const TASTING_CUPS = [-0.13, -0.065, 0, 0.065, 0.13];
 
 export const PRICE_TAGS: { product: ProductId; at: Vec3 }[] = [
   { product: "brewer", at: [-0.4, BAY.levels[3], 0] },
-  { product: "tasting", at: [0.3, BAY.levels[3], 0] },
+  { product: "tasting", at: [0.27, BAY.levels[3], 0] },
   { product: "house", at: [0, BAY.levels[2], 0] },
-  { product: "reserve", at: [column(2.5), BAY.levels[1], 0] },
+  { product: "reserve", at: [0, BAY.levels[1], 0] },
 ];
 
 export const BRIEFING_ANCHORS: Record<ProductId, Vec3> = {
-  brewer: [BREWER_AT[0] - 0.06, BREWER_AT[1] + 0.13, BREWER_AT[2] + 0.04],
-  tasting: [TASTING_AT[0] + 0.22, TASTING_AT[1] + 0.07, TASTING_AT[2] + 0.05],
-  house: [column(8, 9) + 0.04, BAY.levels[2] + BAG_HEIGHT - 0.03, FRONT_Z + BAG.depth / 2],
-  reserve: [column(0) - 0.04, BAY.levels[1] + BAG_HEIGHT - 0.03, FRONT_Z + BAG.depth / 2],
+  brewer: [BREWER_AT[0] - 0.05, BREWER_AT[1] + 0.17, BREWER_AT[2] + 0.04],
+  tasting: [TASTING_AT[0] + 0.2, TASTING_AT[1] + 0.06, TASTING_AT[2] + 0.05],
+  house: [column(8, 9) + 0.03, BAY.levels[2] + BAG_HEIGHT - 0.05, FRONT_Z + BAG.depth / 2],
+  reserve: [column(0, location("harbor").stock) - 0.03, BAY.levels[1] + BAG_HEIGHT - 0.05, FRONT_Z + BAG.depth / 2],
 };
-export const BRIEFING_SIDES: Record<ProductId, "left" | "right" | "top"> = { brewer: "left", reserve: "left", tasting: "top", house: "right" };
+export const BRIEFING_SIDES: Record<ProductId, Side> = { brewer: "left", reserve: "left", tasting: "top", house: "right" };
+// A phone has no room beside the fixture, so chips go above it or over the shelf below.
+export const BRIEFING_NARROW: Record<ProductId, ShelfLabel["narrow"]> = {
+  brewer: { side: "top", lead: 70 },
+  tasting: { side: "top", lead: 94 },
+  house: { side: "bottom", lead: 58 },
+  reserve: { side: "bottom", lead: 58 },
+};
 
 /* Stock: the Reserve Blend bay at each of the three stores. Bags fill the top shelf first. */
 
@@ -104,15 +113,18 @@ export const TRANSFER_MOVES = Array.from({ length: TRANSFER }, (_, step) => ({
 export const HARBOR_GAPS = Array.from({ length: TRANSFER }, (_, step) => stockSlot("harbor", harborStock + step));
 
 export type Carton = { id: "incoming" | "reorder"; at: Vec3; size: Vec3; bags: number };
-export const INCOMING_CARTON: Carton = { id: "incoming", at: [STOCK_BAY_X.riverside + 0.2, 0, 0.66], size: [0.46, 0.3, 0.34], bags: location("riverside").incoming };
-export const REORDER_CARTON: Carton = { id: "reorder", at: [STOCK_BAY_X.harbor - 0.1, 0, 0.7], size: [0.62, 0.34, 0.42], bags: REORDER.quantity };
+export const CARTON = { size: [0.5, 0.27, 0.27] as Vec3, bags: 12 };
+export const INCOMING_CARTON: Carton = { id: "incoming", at: [STOCK_BAY_X.riverside + 0.36, 0, 0.62], size: CARTON.size, bags: location("riverside").incoming };
+// The order fills whole cartons, one on top of the other.
+export const REORDER_CARTON: Carton = { id: "reorder", at: [STOCK_BAY_X.harbor + 0.06, 0, 0.62], size: [CARTON.size[0], CARTON.size[1] * (REORDER.quantity / CARTON.bags), CARTON.size[2]], bags: REORDER.quantity };
 
 export const STOCK_ANCHOR_Y = BAY.height + 0.02;
 
 /* Labels: HTML chips with an ink leader to a dot on the product. */
 
-// `note` is the part of the detail dropped on narrow screens.
-export type ShelfLabel = { id: string; at: Vec3; side: "left" | "right" | "top"; title: string; detail?: string; note?: string; state?: "ok" | "blocked" | "selected"; lead?: number };
+type Side = "left" | "right" | "top" | "bottom";
+// `note` is the part of the detail dropped on narrow screens, where `narrow` places the chip.
+export type ShelfLabel = { id: string; at: Vec3; side: Side; title: string; detail?: string; note?: string; state?: "ok" | "blocked" | "selected"; lead?: number; narrow?: { side: Side; lead: number } };
 
 export function LabelLayer({ labels, layer }: { labels: ShelfLabel[]; layer: RefObject<HTMLDivElement | null> }) {
   return (
@@ -134,9 +146,10 @@ export function LabelLayer({ labels, layer }: { labels: ShelfLabel[]; layer: Ref
 }
 
 const EDGE = 8;
+const NARROW = 480;
 
 // The dot stays on its anchor; the chip sits beside or above it and slides to stay in frame.
-export function placeLabels(layer: HTMLDivElement | null, labels: ShelfLabel[], project: (at: Vec3) => { x: number; y: number; visible: boolean }) {
+export function placeLabels(layer: HTMLDivElement | null, labels: ShelfLabel[], project: (at: Vec3, id: string) => { x: number; y: number; visible: boolean }) {
   if (!layer) return;
   const width = layer.clientWidth;
   const height = layer.clientHeight;
@@ -145,16 +158,16 @@ export function placeLabels(layer: HTMLDivElement | null, labels: ShelfLabel[], 
     const dot = layer.querySelector<HTMLElement>(`[data-dot="${label.id}"]`);
     const line = layer.querySelector<SVGLineElement>(`[data-line="${label.id}"]`);
     if (!chip || !dot || !line) continue;
-    const { x, y, visible } = project(label.at);
+    const { x, y, visible } = project(label.at, label.id);
     const w = chip.offsetWidth;
     const h = chip.offsetHeight;
-    const lead = label.lead ?? 28;
-    let left = label.side === "left" ? x - lead - w : label.side === "right" ? x + lead : x - w / 2;
-    let top = label.side === "top" ? y - lead - h : y - h / 2;
+    const { side, lead = 28 } = width < NARROW && label.narrow ? label.narrow : label;
+    let left = side === "left" ? x - lead - w : side === "right" ? x + lead : x - w / 2;
+    let top = side === "top" ? y - lead - h : side === "bottom" ? y + lead : y - h / 2;
     left = Math.min(Math.max(left, EDGE), width - w - EDGE);
     top = Math.min(Math.max(top, EDGE), height - h - EDGE);
-    const endX = label.side === "left" ? left + w : label.side === "right" ? left : Math.min(Math.max(x, left + 10), left + w - 10);
-    const endY = label.side === "top" ? top + h : Math.min(Math.max(y, top + 8), top + h - 8);
+    const endX = side === "left" ? left + w : side === "right" ? left : Math.min(Math.max(x, left + 10), left + w - 10);
+    const endY = side === "top" ? top + h : side === "bottom" ? top : Math.min(Math.max(y, top + 8), top + h - 8);
     chip.style.transform = `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px)`;
     dot.style.transform = `translate(${(x - 3.5).toFixed(1)}px, ${(y - 3.5).toFixed(1)}px)`;
     line.setAttribute("x1", x.toFixed(1));
@@ -212,12 +225,12 @@ function BayDrawing({ x = 0 }: { x?: number }) {
   return (
     <g transform={`translate(${x} 0)`}>
       <rect x={-half} y={0} width={BAY.width} height={BAY.header[0]} fill={COLORS.panel} />
-      <rect x={-half} y={BAY.header[0]} width={BAY.width} height={BAY.header[1] - BAY.header[0]} fill="#fff" {...STROKE} />
+      <rect x={-half} y={BAY.header[0]} width={BAY.width} height={BAY.header[1] - BAY.header[0]} fill={COLORS.steel} />
       <rect x={-half} y={0} width={BAY.width} height={BAY.plinth} fill={COLORS.steel} />
       {BAY.levels.map((level) => (
         <g key={level}>
           <rect x={-half + 0.03} y={level - BAY.shelf} width={BAY.width - 0.06} height={BAY.shelf} fill={COLORS.oak} {...STROKE} />
-          <rect x={-half + 0.03} y={level - BAY.shelf - 0.03} width={BAY.width - 0.06} height={0.03} fill="#dcddda" {...STROKE} />
+          <rect x={-half + 0.03} y={level - BAY.shelf - 0.03} width={BAY.width - 0.06} height={0.024} fill={COLORS.steel} />
         </g>
       ))}
       <rect x={-half} y={0} width={0.03} height={BAY.height} fill={COLORS.steel} />
@@ -231,9 +244,9 @@ type BagTone = "none" | "selected" | "proposed" | "dim";
 function BagDrawing({ at, product, tone = "none", onPick }: { at: Vec3; product: "house" | "reserve"; tone?: BagTone; onPick?: () => void }) {
   const [x, y] = at;
   const half = BAG.width / 2;
-  const body = product === "house" ? COLORS.kraft : COLORS.charcoal;
-  const fill = tone === "selected" ? mix(body, COLORS.select, product === "house" ? 0.42 : 0.6) : tone === "proposed" ? mix(body, COLORS.ok, 0.45) : body;
-  const label = product === "house" ? COLORS.kraftLabel : COLORS.charcoalLabel;
+  const body = COLORS[product];
+  const fill = tone === "selected" ? mix(body, COLORS.select, 0.8) : tone === "proposed" ? mix(body, COLORS.ok, 0.8) : body;
+  const label = product === "house" ? COLORS.houseLabel : COLORS.reserveLabel;
   return (
     <g transform={`translate(${x} ${y})`} onClick={onPick} className={onPick ? styles.pickable : undefined} opacity={tone === "dim" ? 0.35 : 1}>
       <path d={`M${-half} 0h${BAG.width}v${BAG.body}l-0.008 ${BAG.fold}h${-BAG.width + 0.016}l-0.008 ${-BAG.fold}z`} fill={fill} {...STROKE} strokeWidth={tone === "selected" ? 1.4 : 0.8} />
@@ -276,7 +289,7 @@ function TastingDrawing({ at, tone }: { at: Vec3; tone: BagTone }) {
 }
 
 function BoxDrawing({ at }: { at: Vec3 }) {
-  return <rect x={at[0] - 0.075} y={at[1]} width={0.15} height={0.15} fill={COLORS.card} {...STROKE} strokeWidth={0.8} />;
+  return <rect x={at[0] - BREWER_BOX.width / 2} y={at[1]} width={BREWER_BOX.width} height={BREWER_BOX.height} fill={COLORS.card} {...STROKE} strokeWidth={0.8} />;
 }
 
 export type BriefingFocus = "house" | "reserve" | "tasting" | "owned";
@@ -300,11 +313,14 @@ export function BriefingElevation({ focus, labels, onPick }: { focus: BriefingFo
   );
 }
 
-export function StockElevation({ option, labels }: { option: StockOption; labels: ShelfLabel[] }) {
+const STOCK_BOUNDS: Bounds = { x: [-3.05, 3.05], y: [-0.1, 2.05] };
+
+// Kept apart from the labels: counts change with every bag that moves, and redrawing this each time drops frames in the 3D view.
+const StockDrawing = memo(function StockDrawing({ option }: { option: StockOption }) {
   const moved = option === "transfer";
   const leaving = new Set(TRANSFER_MOVES.map((move) => move.key));
   return (
-    <Elevation bounds={{ x: [-3.05, 3.05], y: [-0.1, 2.05] }} labels={labels}>
+    <>
       {LOCATIONS.map((item) => <BayDrawing key={item.id} x={STOCK_BAY_X[item.id]} />)}
       {STOCK_BAGS.filter((bag) => !(moved && leaving.has(bag.key))).map((bag) => <BagDrawing key={bag.key} at={stockSlot(bag.store, bag.index)} product="reserve" />)}
       {moved
@@ -313,6 +329,10 @@ export function StockElevation({ option, labels }: { option: StockOption; labels
       {[INCOMING_CARTON, ...(moved ? [] : [REORDER_CARTON])].map((carton) => (
         <rect key={carton.id} x={carton.at[0] - carton.size[0] / 2} y={0} width={carton.size[0]} height={carton.size[1]} fill={carton.id === "reorder" ? "#e8f1fd" : "#f5f5f2"} stroke={carton.id === "reorder" ? COLORS.ok : COLORS.ink} strokeWidth={1} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
       ))}
-    </Elevation>
+    </>
   );
+});
+
+export function StockElevation({ option, labels }: { option: StockOption; labels: ShelfLabel[] }) {
+  return <Elevation bounds={STOCK_BOUNDS} labels={labels}><StockDrawing option={option} /></Elevation>;
 }

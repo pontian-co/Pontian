@@ -45,7 +45,7 @@ export function Elevation({ pose = POSES.display, tool, x = 0, y = 0, flip, high
   const frame = armFrame(pose);
   const fill = (area: ElevationArea, base: string) => (highlight[area] ? TONE[highlight[area]] : base);
   const cylinder = ([a, b]: [Vec, Vec], width: number) => (
-    <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={ghost ? "#262829" : "#303233"} strokeWidth={width} strokeLinecap="round" strokeDasharray={ghost ? "0.2 0.15" : undefined} opacity={ghost ? 0.6 : 1} />
+    <line x1={a[0].toFixed(3)} y1={a[1].toFixed(3)} x2={b[0].toFixed(3)} y2={b[1].toFixed(3)} stroke={ghost ? "#262829" : "#303233"} strokeWidth={width} strokeLinecap="round" strokeDasharray={ghost ? "0.2 0.15" : undefined} opacity={ghost ? 0.6 : 1} />
   );
   const wheelX = TRACK.length / 2 - TRACK.height / 2;
   return (
@@ -59,6 +59,8 @@ export function Elevation({ pose = POSES.display, tool, x = 0, y = 0, flip, high
       {cylinder(frame.cylinders.boom, 0.2)}
       {cylinder(frame.cylinders.stick, 0.18)}
       {cylinder(frame.cylinders.tool, 0.16)}
+      {cylinder([frame.rockerPivot, frame.cylinders.tool[1]], 0.1)}
+      {cylinder([frame.cylinders.tool[1], frame.linkPin], 0.12)}
       <Shape outline={toolOutline(tool, frame)} fill={fill("tool", tool === "bucket" ? FILL.steel : FILL.dark)} ghost={ghost} />
       <Shape outline={placeOnArm([[-0.16, -0.2], [0.18, -0.2], [0.18, 0.22], [-0.16, 0.22]], frame.toolPivot, frame.toolAngle)} fill={fill("coupler", FILL.dark)} ghost={ghost} />
       <Shape outline={boxOutline(HOUSE.deck)} fill={FILL.dark} ghost={ghost} />

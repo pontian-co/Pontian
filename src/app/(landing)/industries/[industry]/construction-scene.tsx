@@ -1,15 +1,18 @@
 "use client";
 
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useMemo, useRef, type PointerEvent, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from "react";
 import * as THREE from "three";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import styles from "./construction.module.css";
 import {
   BOARD_STACK, CORE_X, CORRIDOR, DOOR_HEAD, DOOR_WIDTH, DOORS, FLOOR, LIFT, LIFT_DOOR, QUOTED, UNQUOTED, WALL_HEIGHT, WALLS,
-  doorById, doorCenter, wallBox, wallBoxes, type Box, type Door, type Range, type Wall, type WallKind,
+  doorById, doorCenter, planPieces, wallBox, wallBoxes, type Box, type Door, type Range, type Wall,
 } from "./construction-floor";
+import {
+  Finish, StageFloor, Studio, TileCamera, beat, cloneSurface, easeInOut, easeOut, easeSettle, glass, grain, matte, metal, moveCamera, paint,
+  useEntrance, useFinish, useSpring, useStory, type CameraMove, type CameraPose, type Point, type TileProps,
+} from "./stage";
 
 export type BidMode = "drawing" | "quote";
 export type SceneKind = { kind: "bid"; mode: BidMode } | { kind: "change"; revised: boolean } | { kind: "site"; stacked: boolean };
@@ -20,58 +23,59 @@ export type SceneProps = SceneKind & { active: boolean; instant: boolean; onRead
 
 const INK = "#17191a";
 const SELECT = "#fed603";
-const OK = "#007dfe";
-const GROUND = "#f5f5f2";
 
-const standard = (color: string, roughness: number, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
-
-// The site capture is the same geometry in flatter, darker greys, so the only
+// The site capture is the same geometry, unfinished and darker, so the only
 // thing that reads as different between the two views is the doorway itself.
 function palette(capture: boolean) {
   const tone = (model: string, scan: string) => (capture ? scan : model);
+  const rough = capture ? 0.1 : 0.03;
   return {
-    slab: standard(tone("#c4c4c0", "#8f908e"), 0.95),
-    floor: standard(tone("#ecebe7", "#a5a6a4"), 0.92),
-    corridor: standard(tone("#dcdad4", "#979896"), 0.9),
-    exterior: standard(tone("#d2d3d0", "#a9aaa8"), 0.84),
-    partition: standard(tone("#f4f4f2", "#c2c3c1"), 0.86),
-    core: standard(tone("#bebfbc", "#9d9e9c"), 0.88),
-    cap: standard("#3b3e40", 0.7),
-    frame: standard(tone("#6e7173", "#5c5f61"), 0.5, 0.25),
-    leaf: standard(tone("#cdc9c1", "#a9aaa7"), 0.6),
-    handle: standard("#a3a6a8", 0.3, 0.85),
-    glass: new THREE.MeshPhysicalMaterial({ color: tone("#2b3943", "#3a4046"), roughness: 0.08, transparent: true, opacity: 0.45, envMapIntensity: 1.3 }),
-    mullion: standard("#55595c", 0.5, 0.3),
-    stair: standard(tone("#d2d2ce", "#a6a7a5"), 0.9),
-    ceiling: standard(tone("#f2f2f0", "#b4b5b3"), 0.92),
-    fixture: new THREE.MeshBasicMaterial({ color: tone("#ffffff", "#e2e2e0"), toneMapped: false }),
-    liftDoor: standard(tone("#8e9194", "#707275"), 0.4, 0.6),
+    slab: grain(matte(tone("#b3b4b1", "#7d7e7c"), 0.95), [1.4, 1.4, 1.4], 0.08),
+    floor: grain(matte(tone("#cdc6b9", "#8c8c89"), capture ? 0.8 : 0.62), capture ? [1.6, 1, 1.6] : [0.5, 1, 9], capture ? 0.16 : 0.07),
+    corridor: grain(matte(tone("#a9adaf", "#858583"), capture ? 0.62 : 0.5), capture ? [1.1, 1, 1.1] : [14, 1, 14], capture ? 0.2 : 0.06),
+    exterior: grain(matte(tone("#d6d7d4", "#a3a4a2"), 0.88), [1.2, 1.2, 1.2], 0.05),
+    partition: grain(matte(tone("#f7f7f4", "#b9b7b0"), 0.9), [0.9, 0.9, 0.9], rough),
+    core: grain(matte(tone("#a9acac", "#93938f"), 0.86), [0.8, 0.8, 0.8], capture ? 0.14 : 0.06),
+    cap: matte("#2f3335", 0.75),
+    frame: paint(tone("#4b5053", "#585b5c"), 0.45),
+    leaf: grain(new THREE.MeshPhysicalMaterial({ color: tone("#b98f5f", "#a9aaa7"), roughness: 0.5, clearcoat: 0.25, clearcoatRoughness: 0.4 }), [26, 1.3, 26], 0.13),
+    handle: metal("#b9bcbe", 0.25),
+    glass: glass(tone("#3d5563", "#3a4046"), 0.42),
+    mullion: paint("#3c4144", 0.45),
+    stair: grain(matte(tone("#c2c3bf", "#9c9d9b"), 0.9), [1.5, 1.5, 1.5], 0.06),
+    ceiling: grain(matte(tone("#ecebe7", "#9b9a96"), 0.95), [1, 1, 1], rough),
+    skirting: matte(tone("#54595c", "#8c8b87"), 0.6),
+    fixture: new THREE.MeshBasicMaterial({ color: tone("#ffffff", "#f3efe4"), toneMapped: false }),
+    liftDoor: metal(tone("#9a9ea1", "#707275"), 0.35),
   };
 }
 type Palette = ReturnType<typeof palette>;
 const MODEL = palette(false);
 const CAPTURE = palette(true);
 
-const tint = (material: THREE.MeshStandardMaterial, color: string, strength: number) => {
-  const copy = material.clone();
+const tint = <T extends THREE.MeshStandardMaterial>(material: T, color: string, strength: number) => {
+  const copy = cloneSurface(material);
   copy.color.lerp(new THREE.Color(color), strength);
   return copy;
 };
-const ADDED_WALL = tint(MODEL.partition, SELECT, 0.55);
-const LEAF_SELECTED = tint(MODEL.leaf, SELECT, 0.62);
-const LEAF_OK = tint(MODEL.leaf, OK, 0.4);
-const LEAF_GHOST = new THREE.MeshStandardMaterial({ color: SELECT, roughness: 0.6, transparent: true, opacity: 0.62, depthWrite: false });
+const ADDED_WALL = tint(MODEL.partition, SELECT, 0.42);
+const LEAF_COLOR = {
+  neutral: MODEL.leaf.color,
+  ok: new THREE.Color("#2f8bf5"),
+  selected: new THREE.Color("#fbd21e"),
+  ghost: new THREE.Color("#fbd21e"),
+};
 const EDGE_INK = new THREE.LineBasicMaterial({ color: INK, transparent: true, opacity: 0.85 });
 const EDGE_DASHED = new THREE.LineDashedMaterial({ color: INK, dashSize: 0.1, gapSize: 0.07 });
-const SWING_LINE = new THREE.LineBasicMaterial({ color: INK, transparent: true, opacity: 0.3 });
-const SWING_FILL = new THREE.MeshBasicMaterial({ color: SELECT, transparent: true, opacity: 0.55, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+const SWING_LINE = new THREE.LineBasicMaterial({ color: INK, transparent: true, opacity: 0.28 });
 // The core beyond C-14 was unlit, so the capture shows a framed opening, not a door.
-const UNLIT_LOBBY = new THREE.MeshBasicMaterial({ color: "#2e3032", toneMapped: false });
-const BARE_STUD = standard("#d5d8db", 0.4, 0.45);
-const MISSING_FLOOR = new THREE.MeshBasicMaterial({ color: SELECT, transparent: true, opacity: 0.5, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-const TIMBER = standard("#a08d6d", 0.9);
-const BOARD = standard("#e8e4d9", 0.92);
-const STUD = standard("#a6a9ac", 0.45, 0.55);
+const UNLIT_LOBBY = new THREE.MeshBasicMaterial({ color: "#141618", toneMapped: false });
+const BARE_STUD = metal("#c9cdd0", 0.42);
+// Lit rather than flat, so wall shadows still fall across a highlighted room.
+const ROOM_MARK = new THREE.MeshStandardMaterial({ color: "#f8cf00", roughness: 0.8 });
+const TIMBER = grain(matte("#b08d5e", 0.85), [1.2, 14, 14], 0.16);
+const BOARD = matte("#dcd6c8", 0.9);
+const STUD = metal("#b4b9bd", 0.38);
 
 /* Geometry: everything is laid out in metres from construction-floor. */
 
@@ -165,13 +169,48 @@ function boardStack() {
   return { pallet: merged(pallet), sheets: merged(sheets), studs: merged(studs) };
 }
 
+// One wall with everything fixed to it, so walls can go up one at a time.
+function wallParts(wall: Wall, capped: (boxes: Box[]) => Box[]) {
+  const boxes = wallBoxes(wall);
+  const windows = windowBoxes(wall);
+  const frames = frameBoxes(wall);
+  const middle = (wall.from + wall.to) / 2;
+  return {
+    kind: wall.kind,
+    axis: wall.axis,
+    x: wall.axis === "x" ? middle : wall.at,
+    solid: merged(boxes),
+    caps: merged(capped(boxes)),
+    frames: frames.length ? merged(frames) : null,
+    glass: windows.glass.length ? merged(windows.glass) : null,
+    mullions: windows.mullions.length ? merged(windows.mullions) : null,
+  };
+}
+
+// Metal framing inside the added walls, seen while they go up.
+function studBoxes(wall: Wall): Box[] {
+  const slim = { ...wall, thickness: 0.075 };
+  return planPieces(wall).flatMap((piece) => {
+    const [from, to] = wall.axis === "x" ? piece.x : piece.z;
+    const bays = Math.max(1, Math.round((to - from) / 0.6));
+    const uprights = Array.from({ length: bays + 1 }, (_, index) => from + ((to - from - 0.05) * index) / bays);
+    return [
+      ...uprights.map((at) => wallBox(slim, [at, at + 0.05], [0, WALL_HEIGHT - 0.02])),
+      wallBox(slim, [from, to], [WALL_HEIGHT - 0.07, WALL_HEIGHT - 0.02]),
+    ];
+  });
+}
+
+// Skirting down both sides of the corridor, broken at the doors.
+function skirtingBoxes(): Box[] {
+  return WALLS.filter((wall) => wall.kind === "partition" && wall.axis === "x").flatMap((wall) =>
+    planPieces(wall).map((piece): Box => ({ x: piece.x, y: [0.006, 0.11], z: [piece.z[0] - 0.012, piece.z[1] + 0.012] })));
+}
+
 function buildKit() {
-  const of = (kind: WallKind) => WALLS.filter((wall) => wall.kind === kind);
   const solid = (walls: Wall[]) => walls.flatMap(wallBoxes);
   const caps = (boxes: Box[]) => boxes.filter((item) => item.y[1] >= WALL_HEIGHT - 0.001).map((item): Box => ({ ...item, y: [WALL_HEIGHT, WALL_HEIGHT + 0.016] }));
-  const fixed = WALLS.filter((wall) => wall.kind !== "added");
-  const windows = WALLS.map(windowBoxes);
-  const coreBoxes = [...solid(of("core")), LIFT];
+  const added = WALLS.filter((wall) => wall.kind === "added");
   const lobby: Box = { x: [CORE_X, FLOOR.length], y: [0.006, 0.01], z: [5.1, 9] };
   const corridor: Box = { x: [CORRIDOR.west, CORE_X - 0.25], y: [0.006, 0.01], z: [CORRIDOR.north + 0.06, CORRIDOR.south - 0.06] };
   const fixtures: Box[] = Array.from({ length: 8 }, (_, index): Box => {
@@ -179,16 +218,13 @@ function buildKit() {
     return { x: [center - 0.6, center + 0.6], y: [WALL_HEIGHT - 0.012, WALL_HEIGHT], z: [6.7, 7.3] };
   });
   return {
-    exterior: merged(solid(of("exterior"))),
-    partition: merged(solid(of("partition"))),
-    core: merged(coreBoxes),
-    caps: merged(caps(solid(fixed))),
-    frames: merged(fixed.flatMap(frameBoxes)),
-    glass: merged(windows.flatMap((item) => item.glass)),
-    mullions: merged(windows.flatMap((item) => item.mullions)),
-    added: merged(solid(of("added"))),
-    addedCaps: merged(caps(solid(of("added")))),
-    addedFrames: merged(of("added").flatMap(frameBoxes)),
+    walls: WALLS.filter((wall) => wall.kind !== "added").map((wall) => wallParts(wall, caps)),
+    lift: block(LIFT),
+    skirting: merged(skirtingBoxes()),
+    added: merged(solid(added)),
+    addedCaps: merged(caps(solid(added))),
+    addedFrames: merged(added.flatMap(frameBoxes)),
+    addedStuds: merged(added.flatMap(studBoxes)),
     slab: block({ x: [-0.3, FLOOR.length + 0.3], y: [-0.35, 0], z: [-0.3, FLOOR.depth + 0.3] }),
     floor: block({ x: [0, FLOOR.length], y: [0, 0.006], z: [0, FLOOR.depth] }),
     corridor: merged([corridor, lobby]),
@@ -211,6 +247,8 @@ const getAddedEdges = () => (addedEdges ??= new THREE.EdgesGeometry(getKit().add
 
 const LEAF_WIDTH = DOOR_WIDTH - JAMB * 2;
 const LEAF = new THREE.BoxGeometry(LEAF_WIDTH, DOOR_HEAD - JAMB - 0.01, 0.04).translate(LEAF_WIDTH / 2, (DOOR_HEAD - JAMB) / 2, 0);
+// The core opening is a metre wide, so its leaf is too.
+const CORE_LEAF = (1 - JAMB * 2) / LEAF_WIDTH;
 const LEAF_EDGES = new THREE.EdgesGeometry(LEAF);
 const HANDLE = mergeGeometries([
   new THREE.BoxGeometry(0.03, 0.03, 0.12).translate(LEAF_WIDTH - 0.08, 1.02, 0),
@@ -228,24 +266,57 @@ function hinge(door: Door) {
   };
 }
 
-type LeafState = "neutral" | "ok" | "selected" | "ghost" | "none";
+type LeafState = "neutral" | "ok" | "selected" | "ghost";
+type Progress = RefObject<number>;
 
-function Leaf({ door, state, materials }: { door: Door; state: LeafState; materials: Palette }) {
-  if (state === "none") return null;
+// Partitions go up from west to east; each door rises with the wall it hangs in.
+const WALL_RISE = 0.34;
+const wallStart = (x: number) => 0.12 + (x / FLOOR.length) * 0.3;
+
+// Doors count themselves in: each one swings open and takes its colour in turn.
+function Leaf({ door, state, materials, order = 0, opening, instant = true }: { door: Door; state: LeafState; materials: Palette; order?: number; opening?: Progress; instant?: boolean }) {
+  const group = useRef<THREE.Group>(null);
+  const panel = useRef<THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>>(null);
+  const edges = useRef<THREE.LineSegments>(null);
+  const marked = state === "selected" || state === "ghost";
+  const material = useMemo(() => cloneSurface(materials.leaf), [materials]);
+  useEffect(() => () => material.dispose(), [material]);
+  const colour = useSpring(state === "neutral" ? 0 : 1, instant, { time: 0.5, delay: order * 0.035 });
+  const ghost = useSpring(state === "ghost" ? 1 : 0, instant, { time: 0.5, delay: order * 0.035 });
+  const goal = useRef(LEAF_COLOR.ok);
   const point = hinge(door);
-  const material = state === "ok" ? LEAF_OK : state === "selected" ? LEAF_SELECTED : state === "ghost" ? LEAF_GHOST : materials.leaf;
+  useEffect(() => { if (state !== "neutral") goal.current = LEAF_COLOR[state]; }, [state]);
+  useFrame(() => {
+    const start = 0.52 + order * 0.024;
+    const open = opening ? easeSettle(beat(opening.current, start, start + 0.2)) : 1;
+    if (group.current) {
+      const height = opening ? easeOut(beat(opening.current, wallStart(door.hinge[0]), wallStart(door.hinge[0]) + WALL_RISE)) : 1;
+      group.current.rotation.y = door.closed + door.swing * door.open * open;
+      group.current.scale.y = Math.max(0.001, height);
+      group.current.visible = height > 0.02;
+    }
+    if (panel.current) {
+      const surface = panel.current.material;
+      surface.color.copy(materials.leaf.color).lerp(goal.current, colour.current.value * 0.86);
+      surface.opacity = 1 - 0.5 * ghost.current.value;
+      const through = surface.opacity < 0.995;
+      if (surface.transparent !== through) { surface.transparent = through; surface.needsUpdate = true; }
+    }
+    if (edges.current) edges.current.visible = open > 0.98;
+  });
   return (
-    <group position={[point.x, 0.01, point.z]} rotation={[0, door.closed + door.swing * door.open, 0]}>
-      <mesh geometry={LEAF} material={material} castShadow={state !== "ghost"} receiveShadow={state !== "ghost"} />
-      {state !== "ghost" && <mesh geometry={HANDLE} material={materials.handle} />}
-      {state === "selected" && <lineSegments geometry={LEAF_EDGES} material={EDGE_INK} />}
-      {state === "ghost" && <lineSegments geometry={LEAF_EDGES} material={EDGE_DASHED} onUpdate={(line) => line.computeLineDistances()} />}
+    <group ref={group} position={[point.x, 0.01, point.z]} rotation={[0, door.closed + door.swing * door.open, 0]}>
+      <mesh ref={panel} scale-x={door.kind === "core" ? CORE_LEAF : 1} geometry={LEAF} material={material} castShadow={state !== "ghost"} receiveShadow={state !== "ghost"} />
+      {state !== "ghost" && <mesh geometry={HANDLE} position-x={door.kind === "core" ? LEAF_WIDTH * (CORE_LEAF - 1) : 0} material={materials.handle} />}
+      {marked && <lineSegments ref={edges} key={state} geometry={LEAF_EDGES} material={state === "ghost" ? EDGE_DASHED : EDGE_INK} onUpdate={(line) => line.computeLineDistances()} />}
     </group>
   );
 }
 
 // The swing drawn on the floor, the way a plan shows it.
-function Swing({ door, filled }: { door: Door; filled: boolean }) {
+function Swing({ door, after }: { door: Door; after?: Progress }) {
+  const arc = useRef<THREE.LineSegments>(null);
+  useFrame(() => { if (arc.current) arc.current.visible = !after || after.current > 0.8; });
   const point = hinge(door);
   const start = Math.min(door.closed, door.closed + door.swing * door.open);
   const line = useMemo(() => {
@@ -256,80 +327,124 @@ function Swing({ door, filled }: { door: Door; filled: boolean }) {
     return new THREE.BufferGeometry().setFromPoints(Array.from({ length: 24 }, (_, index) => [point(index), point(index + 1)]).flat());
   }, [start, door.open]);
   useEffect(() => () => line.dispose(), [line]);
-  return (
-    <group position={[point.x, 0.014, point.z]}>
-      <lineSegments geometry={line} material={SWING_LINE} />
-      {filled && (
-        <mesh rotation={[-Math.PI / 2, 0, 0]} material={SWING_FILL}>
-          <circleGeometry args={[LEAF_WIDTH, 32, start, door.open]} />
-        </mesh>
-      )}
-    </group>
-  );
+  return <lineSegments ref={arc} position={[point.x, 0.014, point.z]} geometry={line} material={SWING_LINE} />;
 }
 
 /* The floor: slab, finishes, walls with cut tops, windows, stair and lift. */
 
-function Floor({ materials, ceiling = false }: { materials: Palette; ceiling?: boolean }) {
+const SURFACE = { exterior: "exterior", partition: "partition", core: "core", added: "partition" } as const;
+
+function Floor({ materials, ceiling = false, rising }: { materials: Palette; ceiling?: boolean; rising?: Progress }) {
   const k = getKit();
+  const walls = useRef<(THREE.Group | null)[]>([]);
+  const core = useRef<THREE.Group>(null);
+  useFrame(() => {
+    if (!rising) return;
+    const lift = (group: THREE.Group | null, start: number) => {
+      if (!group) return;
+      const height = easeOut(beat(rising.current, start, start + WALL_RISE));
+      group.scale.y = Math.max(0.001, height);
+      group.visible = height > 0.002;
+    };
+    k.walls.forEach((wall, index) => lift(walls.current[index], wall.kind === "exterior" ? 0.02 : wall.axis === "x" ? 0.12 : wallStart(wall.x)));
+    lift(core.current, 0.4);
+  });
   return (
     <group>
       <mesh geometry={k.slab} material={materials.slab} castShadow receiveShadow />
       <mesh geometry={k.floor} material={materials.floor} receiveShadow />
       <mesh geometry={k.corridor} material={materials.corridor} receiveShadow />
-      <mesh geometry={k.exterior} material={materials.exterior} castShadow receiveShadow />
-      <mesh geometry={k.partition} material={materials.partition} castShadow receiveShadow />
-      <mesh geometry={k.core} material={materials.core} castShadow receiveShadow />
-      <mesh geometry={k.frames} material={materials.frame} castShadow />
-      <mesh geometry={k.mullions} material={materials.mullion} castShadow />
-      <mesh geometry={k.glass} material={materials.glass} />
-      <mesh geometry={k.stair} material={materials.stair} castShadow receiveShadow />
-      <mesh geometry={k.liftDoor} material={materials.liftDoor} />
-      {ceiling ? (
+      {k.walls.map((wall, index) => (
+        <group key={index} ref={(group) => { walls.current[index] = group; }}>
+          <mesh geometry={wall.solid} material={materials[SURFACE[wall.kind]]} castShadow receiveShadow />
+          {!ceiling && <mesh geometry={wall.caps} material={materials.cap} />}
+          {wall.frames && <mesh geometry={wall.frames} material={materials.frame} castShadow receiveShadow />}
+          {wall.mullions && <mesh geometry={wall.mullions} material={materials.mullion} castShadow />}
+          {wall.glass && <mesh geometry={wall.glass} material={materials.glass} />}
+        </group>
+      ))}
+      <group ref={core}>
+        <mesh geometry={k.lift} material={materials.core} castShadow receiveShadow />
+        <mesh geometry={k.stair} material={materials.stair} castShadow receiveShadow />
+        <mesh geometry={k.liftDoor} material={materials.liftDoor} />
+      </group>
+      {ceiling && (
         <>
+          <mesh geometry={k.skirting} material={materials.skirting} />
           <mesh geometry={k.ceiling} material={materials.ceiling} />
           <mesh geometry={k.fixtures} material={materials.fixture} />
         </>
-      ) : (
-        <mesh geometry={k.caps} material={materials.cap} />
       )}
     </group>
   );
 }
 
-const easeOut = (t: number) => 1 - Math.pow(1 - t, 4);
+// A highlighted room floor that spreads out from its middle.
+function RoomMark({ geometry, shown, instant, delay = 0, after }: { geometry: THREE.BufferGeometry; shown: boolean; instant: boolean; delay?: number; after?: Progress }) {
+  const mesh = useRef<THREE.Mesh>(null);
+  const spread = useSpring(shown ? 1 : 0, instant, { time: 0.65, delay: shown ? delay : 0, from: 0 });
+  const center = useMemo(() => {
+    geometry.computeBoundingBox();
+    return (geometry.boundingBox ?? new THREE.Box3()).getCenter(new THREE.Vector3());
+  }, [geometry]);
+  useFrame(() => {
+    if (!mesh.current) return;
+    const size = Math.max(0.001, spread.current.value * (after ? easeInOut(beat(after.current, 0.78, 0.98)) : 1));
+    mesh.current.visible = size > 0.01;
+    mesh.current.scale.set(size, 1, size);
+    mesh.current.position.set(center.x * (1 - size), 0, center.z * (1 - size));
+  });
+  return <mesh ref={mesh} geometry={geometry} material={ROOM_MARK} receiveShadow />;
+}
 
-// The two requested rooms rise out of the floor when the revision is shown.
-function AddedRooms({ revised, instant }: { revised: boolean; instant: boolean }) {
-  const k = getKit();
-  const group = useRef<THREE.Group>(null);
-  const motion = useRef({ from: revised ? 1 : 0, to: revised ? 1 : 0, start: 0, value: revised ? 1 : 0 });
-  const { invalidate } = useThree();
-  useEffect(() => {
-    const state = motion.current;
-    state.from = state.value;
-    state.to = revised ? 1 : 0;
-    state.start = performance.now();
-    invalidate();
-  }, [revised, invalidate]);
-  useFrame((frame) => {
-    const state = motion.current;
-    const t = instant ? 1 : Math.min(1, (performance.now() - state.start) / 900);
-    state.value = state.from + (state.to - state.from) * easeOut(t);
-    if (group.current) {
-      group.current.scale.y = Math.max(0.001, state.value);
-      group.current.visible = state.value > 0.002;
+function useBuild(revised: boolean, instant: boolean, entrance: Progress) {
+  const build = useRef(instant && revised ? 1 : 0);
+  const invalidate = useThree((state) => state.invalidate);
+  useEffect(() => { invalidate(); }, [revised, invalidate]);
+  useFrame((state, delta) => {
+    const goal = revised && entrance.current > 0.72 ? 1 : 0;
+    const step = Math.min(delta, 1 / 30) / (goal ? 1.9 : 0.8);
+    if (instant) build.current = revised ? 1 : 0;
+    else if (build.current !== goal) {
+      build.current = goal ? Math.min(1, build.current + step) : Math.max(0, build.current - step);
+      state.invalidate();
     }
-    if (t < 1) frame.invalidate();
+  }, -1);
+  return build;
+}
+
+// The two requested rooms are marked out, framed in studs, boarded, then hung with doors.
+function AddedRooms({ revised, instant, build }: { revised: boolean; instant: boolean; build: Progress }) {
+  const k = getKit();
+  const studs = useRef<THREE.Group>(null);
+  const boards = useRef<THREE.Group>(null);
+  const doors = useRef<THREE.Group>(null);
+  const hang = useRef(0);
+  useFrame(() => {
+    const rise = (group: THREE.Group | null, height: number) => {
+      if (!group) return;
+      group.scale.y = Math.max(0.001, height);
+      group.visible = height > 0.002;
+    };
+    rise(studs.current, easeOut(beat(build.current, 0.12, 0.5)));
+    rise(boards.current, easeInOut(beat(build.current, 0.42, 0.85)));
+    // Doors only play the swing: by 0.5 on the shared timeline their wall is already up.
+    hang.current = 0.5 + 0.5 * beat(build.current, 0.78, 1);
+    if (doors.current) doors.current.visible = build.current > 0.78;
   });
   return (
-    <group ref={group}>
-      {ADDED_SLABS.map((slab) => <mesh key={slab.id} geometry={slab.geometry} material={MISSING_FLOOR} />)}
-      <mesh geometry={k.added} material={ADDED_WALL} castShadow receiveShadow />
-      <lineSegments geometry={getAddedEdges()} material={EDGE_INK} />
-      <mesh geometry={k.addedCaps} material={MODEL.cap} />
-      <mesh geometry={k.addedFrames} material={MODEL.frame} />
-      {DOORS.filter((door) => door.kind === "added").map((door) => <Leaf key={door.id} door={door} state="neutral" materials={MODEL} />)}
+    <group>
+      {ADDED_SLABS.map((slab, index) => <RoomMark key={slab.id} geometry={slab.geometry} shown={revised} instant={instant} delay={index * 0.12} />)}
+      <group ref={studs}><mesh geometry={k.addedStuds} material={STUD} castShadow receiveShadow /></group>
+      <group ref={boards}>
+        <mesh geometry={k.added} material={ADDED_WALL} castShadow receiveShadow />
+        <lineSegments geometry={getAddedEdges()} material={EDGE_INK} />
+        <mesh geometry={k.addedCaps} material={MODEL.cap} />
+        <mesh geometry={k.addedFrames} material={MODEL.frame} castShadow />
+      </group>
+      <group ref={doors}>
+        {DOORS.filter((door) => door.kind === "added").map((door, index) => <Leaf key={door.id} door={door} state="neutral" materials={MODEL} opening={hang} order={index} />)}
+      </group>
     </group>
   );
 }
@@ -342,76 +457,6 @@ function BoardStack() {
       <mesh geometry={boards.sheets} material={BOARD} castShadow receiveShadow />
       <mesh geometry={boards.studs} material={STUD} castShadow receiveShadow />
     </group>
-  );
-}
-
-/* Ground, light and shadow, matching the other 3D pages. */
-
-let contact: THREE.CanvasTexture | null = null;
-function contactTexture() {
-  if (contact) return contact;
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
-  const context = canvas.getContext("2d");
-  if (context) {
-    const gradient = context.createRadialGradient(128, 128, 10, 128, 128, 128);
-    gradient.addColorStop(0, "rgba(23, 25, 26, 0.5)");
-    gradient.addColorStop(0.6, "rgba(23, 25, 26, 0.16)");
-    gradient.addColorStop(1, "rgba(23, 25, 26, 0)");
-    context.fillStyle = gradient;
-    context.fillRect(0, 0, 256, 256);
-  }
-  contact = new THREE.CanvasTexture(canvas);
-  return contact;
-}
-
-function Ground() {
-  return (
-    <group position={[FLOOR.length / 2, -0.35, FLOOR.depth / 2]}>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <planeGeometry args={[260, 260]} />
-        <shadowMaterial transparent opacity={0.12} />
-      </mesh>
-      <gridHelper args={[240, 120, "#e3e3df", "#e3e3df"]} position={[0, 0.001, 0]} />
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]} renderOrder={1}>
-        <planeGeometry args={[FLOOR.length + 8, FLOOR.depth + 8]} />
-        <meshBasicMaterial map={contactTexture()} transparent depthWrite={false} opacity={0.55} toneMapped={false} />
-      </mesh>
-    </group>
-  );
-}
-
-type Point = [number, number, number];
-
-function Studio({ extent, center, shadows = true }: { extent: number; center: Point; shadows?: boolean }) {
-  const { gl } = useThree();
-  const environment = useMemo(() => {
-    const generator = new THREE.PMREMGenerator(gl);
-    const texture = generator.fromScene(new RoomEnvironment(), 0.04).texture;
-    generator.dispose();
-    return texture;
-  }, [gl]);
-  useEffect(() => () => environment.dispose(), [environment]);
-  const light = useMemo(() => {
-    const directional = new THREE.DirectionalLight("#ffffff", shadows ? 2 : 0.9);
-    directional.position.set(center[0] + 12, 24, center[2] + 16);
-    directional.target.position.set(...center);
-    directional.castShadow = shadows;
-    directional.shadow.mapSize.set(2048, 2048);
-    directional.shadow.radius = 7;
-    directional.shadow.bias = -0.0004;
-    directional.shadow.normalBias = 0.02;
-    Object.assign(directional.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent, near: 1, far: 90 });
-    directional.shadow.camera.updateProjectionMatrix();
-    return directional;
-  }, [extent, center, shadows]);
-  return (
-    <>
-      <primitive object={environment} attach="environment" />
-      <primitive object={light} />
-      <primitive object={light.target} />
-    </>
   );
 }
 
@@ -499,9 +544,8 @@ function placeLabels(layer: HTMLDivElement | null, labels: SceneLabel[], project
 type Frame = { position: Point; target: Point };
 type View = Frame & { narrow?: Frame };
 type Orbit = { yaw: number; pitch: number };
-const TRANSITION_MS = 900;
 
-function fit(view: View, aspect: number) {
+function fit(view: View, aspect: number): CameraPose {
   const frame = aspect < 1.5 && view.narrow ? view.narrow : view;
   const target = new THREE.Vector3(...frame.target);
   const offset = new THREE.Vector3(...frame.position).sub(target);
@@ -509,46 +553,36 @@ function fit(view: View, aspect: number) {
   return { position: target.clone().add(offset), target };
 }
 
-type Goal = ReturnType<typeof fit>;
-type Tween = { from: Goal; to: Goal; start: number; current: Goal };
-
-function step(tween: { current: Tween | null }, goal: Goal, instant: boolean) {
-  const now = performance.now();
-  if (!tween.current) tween.current = { from: goal, to: goal, start: now - TRANSITION_MS, current: { position: goal.position.clone(), target: goal.target.clone() } };
-  const state = tween.current;
-  if (state.to !== goal) {
-    state.from = { position: state.current.position.clone(), target: state.current.target.clone() };
-    state.to = goal;
-    state.start = instant ? now - TRANSITION_MS : now;
-  }
-  const t = Math.min(1, (now - state.start) / TRANSITION_MS);
-  const e = easeOut(t);
-  state.current.position.lerpVectors(state.from.position, state.to.position, e);
-  state.current.target.lerpVectors(state.from.target, state.to.target, e);
-  return { current: state.current, moving: t < 1 };
+// Chips wait until the model has finished arriving.
+function showLabels(layer: HTMLDivElement | null, entrance: number) {
+  if (layer) layer.dataset.shown = String(entrance > 0.86);
 }
 
 const spherical = new THREE.Spherical();
 const offsetVector = new THREE.Vector3();
 
-function Rig({ view, labels, layer, instant, orbit }: { view: View; labels: SceneLabel[]; layer: RefObject<HTMLDivElement | null>; instant: boolean; orbit: RefObject<Orbit> }) {
+function Rig({ view, labels, layer, instant, orbit, entrance, arrived = entrance }: { view: View; instant: boolean; entrance: Progress; arrived?: Progress } & Layered) {
   const { camera, size, invalidate } = useThree();
-  const tween = useRef<Tween | null>(null);
+  const move = useRef<CameraMove | null>(null);
   const turn = useRef<Orbit>({ yaw: 0, pitch: 0 });
   const goal = useMemo(() => fit(view, size.width / size.height), [view, size.width, size.height]);
   useEffect(() => { invalidate(); }, [goal, labels, invalidate]);
   useFrame((state, delta) => {
-    const { current, moving } = step(tween, goal, instant);
+    const { current, moving } = moveCamera(move, goal, instant, delta);
     const target = orbit.current;
-    const k = instant ? 1 : 1 - Math.exp(-delta * 10);
+    const k = instant ? 1 : 1 - Math.exp(-Math.min(delta, 1 / 30) * 10);
     turn.current.yaw += (target.yaw - turn.current.yaw) * k;
     turn.current.pitch += (target.pitch - turn.current.pitch) * k;
     spherical.setFromVector3(offsetVector.copy(current.position).sub(current.target));
-    spherical.theta += turn.current.yaw;
+    // The camera settles in from a little further round as the model goes up.
+    const arriving = 1 - easeInOut(entrance.current);
+    spherical.theta += turn.current.yaw - arriving * 0.16;
+    spherical.radius *= 1 + arriving * 0.07;
     spherical.phi = THREE.MathUtils.clamp(spherical.phi - turn.current.pitch, 0.2, 1.4);
     camera.position.copy(current.target).add(offsetVector.setFromSpherical(spherical));
     camera.lookAt(current.target);
     camera.updateMatrixWorld();
+    showLabels(layer.current, arrived.current);
     placeLabels(layer.current, labels, (point) => {
       scratch.set(...point).project(camera);
       return { x: (scratch.x * 0.5 + 0.5) * size.width, y: (-scratch.y * 0.5 + 0.5) * size.height, visible: scratch.z < 1 && Math.abs(scratch.x) < 1.05 && Math.abs(scratch.y) < 1.05 };
@@ -563,29 +597,28 @@ const SPLIT_OFFSET = 60;
 
 // Two cameras on one canvas: the model on the left (or top), the capture on
 // the right (or bottom), always framed identically.
-function SplitRig({ view, stacked, labels, layer }: { view: Frame; stacked: boolean; labels: SceneLabel[]; layer: RefObject<HTMLDivElement | null> }) {
-  const { gl, scene, size, invalidate } = useThree();
+function SplitRig({ view, stacked, labels, layer, entrance }: { view: Frame; stacked: boolean; entrance: Progress } & Omit<Layered, "orbit">) {
+  const { size, invalidate } = useThree();
+  const draw = useFinish({ reach: 0.55, strength: 0.95 });
   const cameras = useMemo(() => [new THREE.PerspectiveCamera(40, 1, 0.05, 200), new THREE.PerspectiveCamera(40, 1, 0.05, 200)], []);
   const width = stacked ? size.width : size.width / 2;
   const height = stacked ? size.height / 2 : size.height;
   useEffect(() => { invalidate(); }, [stacked, labels, size.width, size.height, invalidate]);
   useFrame(() => {
-    gl.setScissorTest(true);
-    cameras.forEach((camera, index) => {
+    // Both cameras walk the last few metres to the opening together.
+    const walk = (1 - easeInOut(entrance.current)) * 7.5;
+    draw(cameras.map((camera, index) => {
       const shift = new THREE.Vector3(index * SPLIT_OFFSET, 0, 0);
       camera.fov = stacked ? 46 : 40;
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
       camera.position.set(...view.position).add(shift);
+      camera.position.x -= walk;
       camera.lookAt(new THREE.Vector3(...view.target).add(shift));
       camera.updateMatrixWorld();
-      const x = stacked ? 0 : index * width;
-      const y = stacked ? (index === 0 ? height : 0) : 0;
-      gl.setViewport(x, y, width, height);
-      gl.setScissor(x, y, width, height);
-      gl.render(scene, camera);
-    });
-    gl.setScissorTest(false);
+      return { camera, x: stacked ? 0 : index * width, y: stacked && index === 0 ? height : 0, width, height };
+    }));
+    showLabels(layer.current, entrance.current);
     placeLabels(layer.current, labels, (point, index) => {
       scratch.set(point[0] + index * SPLIT_OFFSET, point[1], point[2]).project(cameras[index]);
       const offsetX = stacked ? 0 : index * width;
@@ -599,7 +632,7 @@ function SplitRig({ view, stacked, labels, layer }: { view: Frame; stacked: bool
 /* Scenes */
 
 const VIEWS: Record<"bid" | "change", View> = {
-  bid: { position: [25.5, 34, 44.5], target: [18, 0, 6.8], narrow: { position: [37.5, 15.5, 24], target: [26.8, 0, 8.6] } },
+  bid: { position: [26, 36, 47], target: [18.1, 0, 6.6], narrow: { position: [37.5, 15.5, 24], target: [26.8, 0, 8.6] } },
   change: { position: [-4, 17, 25], target: [5.8, 0.2, 6], narrow: { position: [4, 30, 30], target: [5, 0.2, 4] } },
 };
 const SITE_VIEW: Frame = { position: [25.6, 1.6, 7.2], target: [CORE_X, 1.2, 7] };
@@ -639,6 +672,13 @@ const siteLabels: SceneLabel[] = [
   { id: "captured", at: [[CORE_X - 0.125, DOOR_HEAD - 0.4, 7]], title: "C-14", detail: "No door visible", state: "finding", lift: 28, view: 1 },
 ];
 
+// Ceiling panels light the corridor. Only the few nearest the camera matter.
+function CorridorLights({ level, color }: { level: number; color: string }) {
+  return [23, 26, 29].map((x) => (
+    <pointLight key={x} color={color} intensity={level} position={[x, WALL_HEIGHT - 0.45, 7]} decay={1.6} distance={9} />
+  ));
+}
+
 function BidScene({ mode, instant, labels, layer, orbit }: { mode: BidMode; instant: boolean } & Layered) {
   const leafState = (door: Door): LeafState => {
     if (door.kind !== "fitout") return "neutral";
@@ -646,47 +686,81 @@ function BidScene({ mode, instant, labels, layer, orbit }: { mode: BidMode; inst
     if (mode === "drawing") return unquoted ? "selected" : "neutral";
     return unquoted ? "ghost" : "ok";
   };
+  const entrance = useEntrance(instant, 2.6);
   return (
     <>
       <Studio extent={24} center={[18, 0, 7]} />
-      <Rig view={VIEWS.bid} labels={labels} layer={layer} instant={instant} orbit={orbit} />
-      <Ground />
-      <Floor materials={MODEL} />
-      {mode === "quote" && MISSING_SLABS.map((slab) => <mesh key={slab.id} geometry={slab.geometry} material={MISSING_FLOOR} />)}
-      {[...fitoutDoors, C14].map((door) => <Leaf key={door.id} door={door} state={leafState(door)} materials={MODEL} />)}
-      {fitoutDoors.map((door) => <Swing key={door.id} door={door} filled={false} />)}
+      <StageFloor radius={46} center={[18, -0.35, 7]} cell={2} />
+      <Rig view={VIEWS.bid} labels={labels} layer={layer} instant={instant} orbit={orbit} entrance={entrance} />
+      <Finish reach={1.1} />
+      <Floor materials={MODEL} rising={entrance} />
+      {MISSING_SLABS.map((slab, index) => <RoomMark key={slab.id} geometry={slab.geometry} shown={mode === "quote"} instant={instant} delay={0.3 + index * 0.08} after={entrance} />)}
+      <Leaf door={C14} state="neutral" materials={MODEL} opening={entrance} />
+      {fitoutDoors.map((door, index) => <Leaf key={door.id} door={door} state={leafState(door)} materials={MODEL} order={index} opening={entrance} instant={instant} />)}
+      {fitoutDoors.map((door) => <Swing key={door.id} door={door} after={entrance} />)}
     </>
   );
 }
 
 function ChangeScene({ revised, instant, labels, layer, orbit }: { revised: boolean; instant: boolean } & Layered) {
+  const entrance = useEntrance(instant, 1.6);
+  const build = useBuild(revised, instant, entrance);
   return (
     <>
       <Studio extent={20} center={[10, 0, 7]} />
-      <Rig view={VIEWS.change} labels={labels} layer={layer} instant={instant} orbit={orbit} />
-      <Ground />
+      <StageFloor radius={34} center={[8, -0.35, 7]} cell={2} />
+      <Rig view={VIEWS.change} labels={labels} layer={layer} instant={instant} orbit={orbit} entrance={entrance} arrived={build} />
+      <Finish reach={1.1} />
       <Floor materials={MODEL} />
-      <AddedRooms revised={revised} instant={instant} />
+      <AddedRooms revised={revised} instant={instant} build={build} />
       <BoardStack />
       {[...fitoutDoors, C14].map((door) => <Leaf key={door.id} door={door} state="neutral" materials={MODEL} />)}
-      {fitoutDoors.map((door) => <Swing key={door.id} door={door} filled={false} />)}
+      {fitoutDoors.map((door) => <Swing key={door.id} door={door} />)}
     </>
   );
 }
 
-function SiteScene({ stacked, labels, layer }: { stacked: boolean } & Omit<Layered, "orbit">) {
+function SiteScene({ stacked, instant, labels, layer }: { stacked: boolean; instant: boolean } & Omit<Layered, "orbit">) {
+  const entrance = useEntrance(instant, 2.2);
   return (
     <>
-      <Studio extent={14} center={[28, 0, 7]} shadows={false} />
-      <SplitRig view={SITE_VIEW} stacked={stacked} labels={labels} layer={layer} />
+      <Studio extent={14} center={[28, 0, 7]} shadows={false} intensity={0.25} ambient={0.34} />
+      <SplitRig view={SITE_VIEW} stacked={stacked} labels={labels} layer={layer} entrance={entrance} />
+      <CorridorLights level={9} color="#fff8ee" />
       <Floor materials={MODEL} ceiling />
       {[...fitoutDoors, C14].map((door) => <Leaf key={door.id} door={door} state="neutral" materials={MODEL} />)}
       <group position={[SPLIT_OFFSET, 0, 0]}>
+        <CorridorLights level={6.5} color="#fff0d8" />
         <Floor materials={CAPTURE} ceiling />
         {fitoutDoors.map((door) => <Leaf key={door.id} door={door} state="neutral" materials={CAPTURE} />)}
         <mesh geometry={getKit().bare.studs} material={BARE_STUD} castShadow />
         <mesh geometry={getKit().bare.recess} material={UNLIT_LOBBY} />
       </group>
+    </>
+  );
+}
+
+// Homepage tile: the two extra rooms go up on a finished floor.
+export function ConstructionTile({ playing }: TileProps) {
+  const story = useStory(playing, 5);
+  const build = useRef(0);
+  const [begun, setBegun] = useState(playing);
+  if (playing && !begun) setBegun(true);
+  useFrame(() => { build.current = beat(story.current, 0.5, 4); }, -2);
+  return (
+    <>
+      <Studio extent={20} center={[10, 0, 7]} />
+      <StageFloor radius={34} center={[8, -0.35, 7]} cell={2} />
+      <TileCamera
+        wide={[{ position: [-4, 20, 32], target: [6.6, 1.2, 5.6] }, { position: [-0.4, 17, 29], target: [5.8, 1, 5.3] }]}
+        tall={[{ position: [-6, 25, 35], target: [5.4, 2.6, 4.6] }, { position: [-2, 23, 33], target: [5.2, 2.4, 4.4] }]}
+        story={story} seconds={5}
+      />
+      <Finish reach={1.1} />
+      <Floor materials={MODEL} />
+      <AddedRooms revised={begun} instant={false} build={build} />
+      <BoardStack />
+      {[...fitoutDoors, C14].map((door) => <Leaf key={door.id} door={door} state="neutral" materials={MODEL} />)}
     </>
   );
 }
@@ -745,15 +819,14 @@ export default function FloorScene(props: SceneProps) {
         shadows="percentage"
         dpr={[1, 2]}
         camera={{ fov: 26, near: 0.1, far: 500, position: [30, 30, 40] }}
-        gl={{ antialias: true, alpha: true, powerPreference: "low-power", toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 0.95 }}
+        gl={{ antialias: true, alpha: true, powerPreference: "low-power", toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 1 }}
         style={{ position: "absolute", inset: 0 }}
         onCreated={(state) => { redraw.current = () => state.invalidate(); }}
         aria-hidden="true"
       >
-        <fog attach="fog" args={[GROUND, 90, 240]} />
         {props.kind === "bid" && <BidScene mode={props.mode} instant={props.instant} labels={labels} layer={layer} orbit={orbit} />}
         {props.kind === "change" && <ChangeScene revised={props.revised} instant={props.instant} labels={labels} layer={layer} orbit={orbit} />}
-        {props.kind === "site" && <SiteScene stacked={props.stacked} labels={labels} layer={layer} />}
+        {props.kind === "site" && <SiteScene stacked={props.stacked} instant={props.instant} labels={labels} layer={layer} />}
         <Ready onReady={props.onReady} />
       </Canvas>
       <LabelLayer labels={labels} layer={layer} />

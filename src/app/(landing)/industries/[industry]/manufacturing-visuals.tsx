@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import dynamic from "next/dynamic";
 import { ArrowRight, Pause, Play, RotateCcw } from "lucide-react";
-import type { CellView, SampleId } from "./manufacturing-scene";
+import type { DriveFocus, SampleId } from "./manufacturing-scene";
 import {
   averageOf, bottleneckAt, buildPlan, cell, cellStatus, driveHistory, formatClock, partPoses, planning, runs, sequences, simulation, summaries,
   type Configuration, type OrderId, type PlanBlock, type Stage,
@@ -174,6 +174,7 @@ const SAMPLE_STORY: Record<SampleId, { situation: ReactNode; finding: string; de
 export function InspectProduct() {
   const [sample, setSample] = useState<SampleId>("missing");
   const [showFinding, setShowFinding] = useState(true);
+  const reducedMotion = useReducedMotion();
   const story = SAMPLE_STORY[sample];
   return (
     <Example
@@ -203,7 +204,7 @@ export function InspectProduct() {
             ? "The approved reference beside a housing from the line, at the same angle. The housing from the line has an empty hole at fastener position 3."
             : "The approved reference beside a housing from the line with a lighter surface shade. Both have four fasteners."}
         fallback={<ProductSketch sample={sample} showFinding={showFinding} />}
-        render={(onReady) => <ProductCanvas sample={sample} showFinding={showFinding} onReady={onReady} />}
+        render={(onReady, active) => <ProductCanvas sample={sample} showFinding={showFinding} active={active} instant={reducedMotion} onReady={onReady} />}
       />
     </Example>
   );
@@ -332,7 +333,6 @@ export function PlanProduction() {
 /* 3. Investigate the problem ---------------------------------------------- */
 
 type SourceId = "signals" | "manual" | "record";
-type ExplanationId = "load" | "condition";
 const days = driveHistory.temperature.length;
 const before = (values: number[]) => values.slice(0, driveHistory.changeDay - 1);
 const after = (values: number[]) => values.slice(driveHistory.changeDay - 1);
@@ -347,7 +347,7 @@ const SOURCES: Record<SourceId, { title: string; excerpt: string }> = {
   record: { title: "Work order WO-2318", excerpt: "Service 14 weeks ago: oil topped up, coupling checked. No temperature or load readings taken." },
 };
 
-const EXPLANATIONS: { id: ExplanationId; title: string; text: string; sources: SourceId[]; charts: ("temperature" | "load")[]; checks: number[] }[] = [
+const EXPLANATIONS: { id: DriveFocus; title: string; text: string; sources: SourceId[]; charts: ("temperature" | "load")[]; checks: number[] }[] = [
   { id: "load", title: "It’s working harder", text: "Load went up on day 8. So did the temperature.", sources: ["signals", "manual"], charts: ["temperature", "load"], checks: [0, 1] },
   { id: "condition", title: "Something changed inside", text: "Oil or wear since the last service. There are no old readings to compare.", sources: ["record", "signals"], charts: ["temperature"], checks: [2] },
 ];
@@ -406,12 +406,9 @@ function DriveSketch() {
 }
 
 export function InvestigateProblem() {
-  const [explanation, setExplanation] = useState<ExplanationId>("load");
+  const [explanation, setExplanation] = useState<DriveFocus>("load");
   const [source, setSource] = useState<SourceId | null>(null);
   const reducedMotion = useReducedMotion();
-  const frame = useRef<HTMLDivElement>(null);
-  const seen = useInView(frame, "0px", 0.45);
-  const view: CellView = seen || reducedMotion ? "drive" : "cell";
   const selected = EXPLANATIONS.find((item) => item.id === explanation) ?? EXPLANATIONS[0];
   const opened = source && selected.sources.includes(source) ? source : null;
   return (
@@ -424,12 +421,12 @@ export function InvestigateProblem() {
     >
       <InteractionCue line="You can use this." steps={["Switch the explanation", "Open a source"]} />
       <div className={styles.investigateTop}>
-        <div ref={frame}>
+        <div>
           <SceneFrame
             shape="detail"
             label={`Conveyor drive ${cell.drive}: a gear motor bolted to the conveyor frame beside packaging. Its temperature rose from about ${tempBefore} °C to ${tempAfter} °C.`}
             fallback={<DriveSketch />}
-            render={(onReady, active) => <DriveCanvas view={view} instant={reducedMotion} active={active} temperature={`${tempBefore} → ${tempAfter} °C since day ${driveHistory.changeDay}`} onReady={onReady} />}
+            render={(onReady, active) => <DriveCanvas focus={explanation} instant={reducedMotion} active={active} temperature={`${tempBefore} → ${tempAfter} °C since day ${driveHistory.changeDay}`} onReady={onReady} />}
           />
         </div>
         <div className={styles.signals}>
