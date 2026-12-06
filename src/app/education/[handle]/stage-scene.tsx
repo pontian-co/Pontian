@@ -178,6 +178,10 @@ const VERTEX = /* glsl */ `
   uniform float uTime;
   uniform float uScale;
   uniform float uStream;
+  uniform float uSide;
+  uniform float uLow;
+  uniform float uCentre;
+  uniform float uGain;
   varying vec3 vColor;
   varying float vGlow;
   void main() {
@@ -192,7 +196,13 @@ const VERTEX = /* glsl */ `
     gl_Position = projectionMatrix * view;
     gl_PointSize = max(1.0, aSize * uScale / -view.z);
     vColor = aColor;
-    vGlow = aGlow * edge * smoothstep(34.0, 12.0, -view.z);
+    // Points fade where the words sit: beside the model on a wide screen, below it
+    // on a phone, and across the middle behind the opening headline.
+    vec2 ndc = gl_Position.xy / gl_Position.w;
+    float beside = mix(1.0, 0.08 + 0.92 * smoothstep(-0.3, 0.2, ndc.x * sign(uSide)), abs(uSide) * (1.0 - uLow));
+    float below = mix(1.0, 0.08 + 0.92 * smoothstep(-0.4, 0.05, ndc.y), uLow * (1.0 - uCentre));
+    float middle = mix(1.0, 0.1 + 0.9 * smoothstep(0.8, 1.2, max(abs(ndc.x) / 0.6, abs(ndc.y) / 0.44)), uCentre);
+    vGlow = aGlow * edge * smoothstep(34.0, 12.0, -view.z) * beside * below * middle * uGain;
   }
 `;
 const FRAGMENT = /* glsl */ `
@@ -283,7 +293,7 @@ function Field({ labels, story, layer, still }: FieldProps) {
     const material = new THREE.ShaderMaterial({
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
-      uniforms: { uTime: { value: 0 }, uScale: { value: 1 }, uStream: { value: STREAM } },
+      uniforms: { uTime: { value: 0 }, uScale: { value: 1 }, uStream: { value: STREAM }, uSide: { value: 0 }, uLow: { value: 0 }, uCentre: { value: 1 }, uGain: { value: 0.78 } },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -327,7 +337,7 @@ function Field({ labels, story, layer, still }: FieldProps) {
   useEffect(() => {
     const chain = new EffectComposer(gl);
     chain.addPass(new RenderPass(scene, camera));
-    chain.addPass(new UnrealBloomPass(new THREE.Vector2(size.width, size.height), 0.32, 0.6, 0.34));
+    chain.addPass(new UnrealBloomPass(new THREE.Vector2(size.width, size.height), 0.22, 0.55, 0.42));
     chain.addPass(new OutputPass());
     chain.setPixelRatio(viewport.dpr);
     chain.setSize(size.width, size.height);
@@ -430,6 +440,9 @@ function Field({ labels, story, layer, still }: FieldProps) {
       side += layout.side * clamp01(1 - Math.abs(p - index));
       return weight;
     });
+    cloud.material.uniforms.uSide.value = side;
+    cloud.material.uniforms.uLow.value = wide ? 0 : 1;
+    cloud.material.uniforms.uCentre.value = weights[0];
     if (group.current) {
       group.current.position.x = wide ? side * SIDE_SHIFT : 0;
       group.current.rotation.y = Math.sin(p * 1.1) * 0.28 + pointer.current.x * 0.12 + Math.sin(time * 0.12) * 0.09;
