@@ -8,7 +8,7 @@ import styles from "@/app/(landing)/frontier.module.css";
 import { site } from "@/lib/site";
 
 const defaultPages = [
-  { title: "Home", detail: "Frontier technology for industrial operations", href: "/" },
+  { title: "Home", detail: "Frontier technology for intelligence operations", href: "/" },
   { title: "Get Started", detail: "Tell us about your company", href: "/get-started" },
   { title: "Education", detail: "Platforms for creators who teach", href: "/education" },
   { title: "Contact", detail: "Start a conversation with Pontian", href: "/contact" },

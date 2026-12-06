@@ -43,7 +43,8 @@ export type Creator = {
   demo: Demo;
   // What the creator's audience buys elsewhere today, feature by feature.
   rival?: { heading: string; body: string; plan: string; rows: { theirs: string; yours: string }[]; note: string };
-  market: { heading: string; body: string; rows: { name: string; price: string; detail: string }[] };
+  // Other companies that sell the same way, when that helps the case.
+  market?: { heading: string; body: string; rows: { name: string; price: string; detail: string }[] };
   upside: { heading: string; body: string; basis: string; model: UpsideModel };
   // The creator's side of the deal, in one sentence.
   yourPart: string;
@@ -61,22 +62,22 @@ export const creators: Creator[] = [
     handle: "nursingstudybyally",
     first: "Ally",
     name: "Ally, RN",
-    platform: "Nursing Study by Ally",
+    platform: "Your NCLEX platform",
     description: "What Pontian would build around Nursing Study by Ally: an NCLEX platform with a question bank, adaptive practice exams and a membership.",
-    hero: "You have 132,800 TikTok followers and a $40 study guide. We would build and run an NCLEX platform under your name that students pay for monthly, as we did for Scott Robinson's SAT business. You keep control of it, and we are paid with a minority stake.",
+    hero: "Your code PASSWITHALLY sends your followers to Archer Review. Archer keeps them as customers and pays you a commission. We would build you your own NCLEX platform instead, so the students and the monthly revenue are yours.",
     reach: [
       { value: "132.8K", label: "TikTok followers" },
       { value: "$40", label: "Your study guide" },
-      { value: "328,443", label: "NCLEX-RN candidates in 2025" },
+      { value: "$249", label: "Archer plan your code sells" },
     ],
     today: {
-      heading: "Each student pays you once.",
-      body: "Your study guide sells for $40 and the bundle for $55. After that a student has nothing else to buy from you, so when they want a question bank your link sends them to Archer.",
+      heading: "Right now you are the middleman.",
+      body: "Your followers trust you, so they use your code. Archer sells them a plan for $189 to $249 and keeps them as its customers. You get a commission and one $40 guide sale.",
       product: "$40 study guide",
     },
     yours: {
-      heading: "The same kind of platform, built on your notes.",
-      body: "Your guide stays at the centre. We add what students currently go elsewhere for: a question bank, practice exams, daily questions, live review with you, and tutors.",
+      heading: "Own the platform instead of promoting one.",
+      body: "We would build what your students go to Archer for: a question bank, practice exams, daily questions, live review and tutors, around your guide. They would subscribe to a platform you own, with its own name and you as its founder.",
     },
     build: {
       heading: "Six parts that students reach with one login.",
@@ -115,8 +116,8 @@ export const creators: Creator[] = [
       },
     },
     rival: {
-      heading: "Archer sells your students the rest of their prep.",
-      body: "Your code PASSWITHALLY sends your followers to Archer. Archer pays you a commission, then keeps the customer and the $189 to $249 they spend. The students came for you. Each thing Archer sells them is something we can build under your name.",
+      heading: "Everything Archer sells them, you could own.",
+      body: "The students come because of you. Here is what Archer sells them on its Sure PASS+ plan, next to the same thing on a platform that belongs to you.",
       plan: "Archer Sure PASS+, $249 for 3 months",
       rows: [
         { theirs: "Question bank with standalone and unfolding case studies", yours: "NGN question bank, with your rationales" },
@@ -129,22 +130,13 @@ export const creators: Creator[] = [
       ],
       note: "The software is the smaller job. The questions are the larger one: Archer lists more than 3,100, and yours would be written by you and the nurses you bring in, using authoring tools we build. Scott wrote his own in the same way.",
     },
-    market: {
-      heading: "Your students already pay for a question bank.",
-      body: "They buy your guide for $40, then pay one of these companies several times that.",
-      rows: [
-        { name: "Archer Review", price: "$189 for 3 months", detail: "Sure PASS: question bank, 4 CAT exams, live review" },
-        { name: "UWorld", price: "$139 for 30 days", detail: "Question bank, adaptive tests" },
-        { name: "SimpleNursing", price: "$50 to $60 a month", detail: "Videos and 4,000 questions" },
-      ],
-    },
     upside: {
       heading: "One sale per student, or a monthly membership.",
       body: "A student buys a guide once. A member pays every month they are studying. Move the sliders to compare the two with your own numbers.",
       basis: "The starting figures are ours: 275 guides a month is about $11,000 at $40, in line with the slower months you described to Sellfy. Change them to your own.",
       model: { kind: "members", students: 275, studentsMax: 800, oneOff: 40, oneOffLabel: "study guide", share: 40, price: 39, months: 3 },
     },
-    yourPart: "You write the questions and explanations and run the live sessions. The brand and the audience stay yours.",
+    yourPart: "You are the founder and the face. You write the questions and explanations, and the audience stays yours.",
     close: "Ally, can we show you this on a thirty-minute call?",
     sources: [
       { label: "Sellfy: Ally's story, follower count and sales", href: "https://sellfy.com/blog/how-ally-turned-terrible-tiktoks-into-a-25000-month-selling-nursing-school-notes/" },
@@ -162,20 +154,20 @@ export const creators: Creator[] = [
     name: "Griffin Furlong, P.E.",
     platform: "Civil Hub",
     description: "What Pontian would build around Civil Griffin: Civil Hub as a training platform that civil engineering firms buy per seat for their new engineers.",
-    hero: "You have 116,000 TikTok followers, and you already offer firms workshops by quote. We would build Civil Hub into a training platform that firms buy per seat for their new engineers, and run it with you, as we did for Scott Robinson's SAT business. You keep control of it, and we are paid with a minority stake.",
+    hero: "The first link in your bio sends your followers to Quest Hub, a course platform that belongs to MIDAS. MIDAS keeps those learners. We would build Civil Hub into your own training platform instead, so the engineers, the firms and the monthly revenue are yours.",
     reach: [
       { value: "116.1K", label: "TikTok followers" },
       { value: "81.7K", label: "Instagram followers" },
       { value: "1,800+", label: "Orders on Payhip" },
     ],
     today: {
-      heading: "A firm cannot buy your training without a call.",
-      body: "Civil Hub sells 17 downloads for $8 to $40 each, and each engineer buys once. You also train firms, but a manager has to send an inquiry, take a call and wait for a proposal. Nothing lets them put ten new hires on your training this week.",
+      heading: "Right now you are the middleman.",
+      body: "Quest Hub sells engineering courses with certificates, and your audience is one of the ways it finds learners. Your own shop sells 17 downloads for $8 to $40, and each engineer buys once. A firm that wants your training has to send an inquiry and wait for a proposal.",
       product: "$25 crash course",
     },
     yours: {
-      heading: "The same kind of platform, built for firms.",
-      body: "Engineers follow you because you explain what school left out. Their employers have the same gap with every new hire. Civil Hub would let a firm put its interns and EITs on your training and see who has finished.",
+      heading: "Own the platform instead of promoting one.",
+      body: "Engineers follow you because you explain what school left out. Civil Hub would hold your courses, tools and cohorts in one place that you own. A firm could put its interns and EITs on it and see who has finished.",
     },
     build: {
       heading: "Six parts, sold to firms by the seat.",
@@ -237,10 +229,12 @@ export const creators: Creator[] = [
       basis: "We do not know your sales, so every starting figure is a placeholder. For scale, LinkedIn Learning charges firms about $32 a seat a month, and a 3-day Civil 3D class costs $1,445 a person.",
       model: { kind: "seats", sales: 80, salesMax: 400, oneOff: 22, firms: 25, firmsMax: 150, seats: 8, seatPrice: 40, members: 150, membersMax: 1000, memberPrice: 25 },
     },
-    yourPart: "You record the courses, run the cohorts and stay the engineer firms recognise. The brand and the audience stay yours.",
+    yourPart: "You are the founder and the face. You record the courses and run the cohorts, and the audience stays yours.",
     close: "Griffin, can we show you this on a thirty-minute call?",
     sources: [
       { label: "TikTok: @civilgriffin follower count", href: "https://www.tiktok.com/@civilgriffin" },
+      { label: "Linktree: the Quest Hub link", href: "https://linktr.ee/griffin.furlong" },
+      { label: "MIDAS: Quest Hub", href: "https://www.midasuser.com/en/resource/quest" },
       { label: "griffinfurlong.com: training for firms", href: "https://www.griffinfurlong.com/training" },
       { label: "griffinfurlong.com: Payhip order count", href: "https://www.griffinfurlong.com/resources" },
       { label: "Civil Hub on Payhip: products and prices", href: "https://payhip.com/civilhub" },

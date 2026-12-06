@@ -8,7 +8,7 @@ import { pageMetadata } from "@/lib/seo";
 import styles from "./frontier.module.css";
 
 export const metadata = pageMetadata({
-  title: "Pontian Technologies | Frontier Technology Partner for Industrial Operations",
+  title: "Pontian Technologies | Frontier Technology Partner for Intelligence Operations",
   absoluteTitle: true,
   description: "Pontian Technologies builds custom software, data systems and AI tools around how your operation actually works, connects the records it already has, and keeps them running.",
   path: "/",
@@ -24,7 +24,7 @@ export default function PontianPage() {
         <section className={styles.hero} aria-label="Introduction">
         <h1 className={styles.headline}>
           <span>Frontier Technology Partner</span>
-          <span>For Industrial Operations</span>
+          <span>For Intelligence Operations</span>
         </h1>
         <a href="#industries" className={styles.explore}>
           <ArrowDown aria-hidden="true" size={22} strokeWidth={1.5} />

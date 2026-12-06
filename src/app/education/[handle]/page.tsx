@@ -31,8 +31,8 @@ export async function generateMetadata({ params }: PageProps<"/education/[handle
     description: creator.description,
     // A private pitch for one person, reached by its link only.
     robots: { index: false, follow: false },
-    openGraph: { title: `Pontian × ${creator.platform}`, description: creator.description, images: [{ url: "/pontian/frontier-logo.png", width: 2000, height: 2000, alt: "Pontian's three-square mark" }] },
-    twitter: { card: "summary", title: `Pontian × ${creator.platform}`, images: ["/pontian/frontier-logo.png"] },
+    openGraph: { title: `Pontian × ${creator.name}`, description: creator.description, images: [{ url: "/pontian/frontier-logo.png", width: 2000, height: 2000, alt: "Pontian's three-square mark" }] },
+    twitter: { card: "summary", title: `Pontian × ${creator.name}`, images: ["/pontian/frontier-logo.png"] },
   };
 }
 
@@ -128,6 +128,9 @@ export default async function EducationPitchPage({ params }: PageProps<"/educati
                     <Shot file="first-drills" width={1265} height={983} alt="The first drills screen: cards for grammar, reading, word scan, vocabulary and math drills" caption="Our first build: a set of drills, June 2026" />
                     <Shot file="blueprint-home" width={1600} height={1000} alt="The 1500 Blueprint home page with a free sign-up button and a countdown to the next SAT" caption="1500blueprint.com today" />
                   </div>
+                  <Link href="/case-studies/1500-blueprint#scott" target="_blank" className={styles.bigLink}>
+                    Look at what his platform looks like now <ArrowUpRight size={22} strokeWidth={1.5} aria-hidden="true" />
+                  </Link>
                 </div>
               </section>
 
@@ -149,6 +152,35 @@ export default async function EducationPitchPage({ params }: PageProps<"/educati
               </section>
             </div>
           </div>
+
+          {creator.rival && (
+            <section id="rival" className={styles.section} aria-labelledby="rival-heading">
+              <Reveal className={styles.sectionHeading}>
+                <div>
+                  <p className={styles.overline}>What your audience pays for today</p>
+                  <h2 id="rival-heading" className={styles.title}>{creator.rival.heading}</h2>
+                </div>
+                <p>{creator.rival.body}</p>
+              </Reveal>
+              <table className={styles.versus}>
+                <thead>
+                  <tr>
+                    <th scope="col">{creator.rival.plan}</th>
+                    <th scope="col">On a platform you own</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {creator.rival.rows.map((row) => (
+                    <tr key={row.theirs}>
+                      <td>{row.theirs}</td>
+                      <td><Check size={16} strokeWidth={2} aria-hidden="true" />{row.yours}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className={styles.caption}>{creator.rival.note}</p>
+            </section>
+          )}
 
           <ScottShowcase
             overline="What we built for Scott, in full"
@@ -178,35 +210,6 @@ export default async function EducationPitchPage({ params }: PageProps<"/educati
             </ol>
           </section>
 
-          {creator.rival && (
-            <section id="rival" className={styles.section} aria-labelledby="rival-heading">
-              <Reveal className={styles.sectionHeading}>
-                <div>
-                  <p className={styles.overline}>What your audience pays for today</p>
-                  <h2 id="rival-heading" className={styles.title}>{creator.rival.heading}</h2>
-                </div>
-                <p>{creator.rival.body}</p>
-              </Reveal>
-              <table className={styles.versus}>
-                <thead>
-                  <tr>
-                    <th scope="col">{creator.rival.plan}</th>
-                    <th scope="col">On {creator.platform}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {creator.rival.rows.map((row) => (
-                    <tr key={row.theirs}>
-                      <td>{row.theirs}</td>
-                      <td><Check size={16} strokeWidth={2} aria-hidden="true" />{row.yours}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <p className={styles.caption}>{creator.rival.note}</p>
-            </section>
-          )}
-
           <section id="demo" className={styles.section} aria-labelledby="demo-heading">
             <Reveal className={styles.sectionHeading}>
               <div>
@@ -230,21 +233,25 @@ export default async function EducationPitchPage({ params }: PageProps<"/educati
             <Upside model={creator.upside.model} />
             <p className={styles.caption}>These figures are an example and we are not forecasting your revenue. {creator.upside.basis}</p>
 
-            <div className={styles.market}>
-              <div>
-                <h3 className={styles.subtitle}>{creator.market.heading}</h3>
-                <p>{creator.market.body}</p>
-              </div>
-              <ul>
-                {creator.market.rows.map((row) => (
-                  <li key={row.name}>
-                    <div><strong>{row.name}</strong><span>{row.detail}</span></div>
-                    <span>{row.price}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <p className={styles.caption}>Published prices, checked {CHECKED}.</p>
+            {creator.market && (
+              <>
+                <div className={styles.market}>
+                  <div>
+                    <h3 className={styles.subtitle}>{creator.market.heading}</h3>
+                    <p>{creator.market.body}</p>
+                  </div>
+                  <ul>
+                    {creator.market.rows.map((row) => (
+                      <li key={row.name}>
+                        <div><strong>{row.name}</strong><span>{row.detail}</span></div>
+                        <span>{row.price}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <p className={styles.caption}>Published prices, checked {CHECKED}.</p>
+              </>
+            )}
           </section>
 
           <section id="terms" className={styles.section} aria-labelledby="terms-heading">

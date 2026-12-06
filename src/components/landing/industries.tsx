@@ -10,7 +10,7 @@ import styles from "./industries.module.css";
 type Tile = { name: string; headline: string; tone: string; href: string; image?: string; noir?: boolean; imagePosition?: string };
 const tiles: Tile[] = [
   ...industries.map((industry) => ({ ...industry, href: `/industries/${industry.slug}` })),
-  { name: "Education", headline: "Platforms for creators who teach.", tone: "slate", href: "/education" },
+  { name: "Education", headline: "Platforms for creators who teach.", tone: "slate", href: "/education", image: "/pontian/education.jpg", noir: true, imagePosition: "center 60%" },
 ];
 const count = tiles.length;
 // Adjacent backgrounds differ; avoid red/blue text-background combinations.
