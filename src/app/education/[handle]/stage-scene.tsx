@@ -7,7 +7,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import type { StageLabels } from "./stage-labels";
+import { namedCaseModules, type StageLabels } from "./stage-labels";
 
 /* One field of points that rearranges itself as the page scrolls: an audience,
    the little of it a single product catches, then the system built around it.
@@ -73,15 +73,16 @@ function onBoxes(count: number, boxes: Box[], seed: number) {
   return fill(count, (index, next) => [...onBox(boxes[index % boxes.length], next), 0.26 + next() * 0.3], seed);
 }
 
-function platform(center: Point, scale: number): Box[] {
-  const heights = [0.9, 0.5, 1.2, 0.6, 1.0, 0.45];
-  return heights.map((height, index) => {
-    const column = (index % 3) - 1;
-    const row = index < 3 ? -1 : 1;
+function platform(center: Point, scale: number, columns = 3, rows = 2): Box[] {
+  const heights = [0.9, 0.5, 1.2, 0.6, 1.0, 0.45, 0.8];
+  return Array.from({ length: columns * rows }, (_, index) => {
+    const height = heights[index % heights.length];
+    const column = (index % columns) - (columns - 1) / 2;
+    const row = Math.floor(index / columns) - (rows - 1) / 2;
     return {
-      at: [center[0] + column * 2.05 * scale, center[1] + (height * scale) / 2 - 0.7 * scale, center[2] + row * 0.95 * scale],
+      at: [center[0] + column * 2.05 * scale, center[1] + (height * scale) / 2 - 0.7 * scale, center[2] + row * 1.9 * scale],
       size: [1.7 * scale, height * scale, 1.45 * scale],
-      color: SLAB_COLORS[index],
+      color: SLAB_COLORS[index % SLAB_COLORS.length],
     };
   });
 }
@@ -114,7 +115,9 @@ function buildLayouts(count: number, labels: StageLabels): Layout[] {
     return [Math.cos(angle) * radius, bell(next) * 0.08, Math.sin(angle) * radius, 0.3];
   }, 37);
 
-  const systemBoxes = platform([0, 0, 0], 1);
+  // Scott's platform: one slab for each of its areas, far more than the single product before it.
+  const systemBoxes = platform([0, 0.2, 0], 0.55, 5, Math.ceil(labels.caseModules.length / 5));
+  const named = namedCaseModules(labels.caseModules);
   const grownBoxes: Box[] = [
     ...platform([-1.75, 0, 0.3], 0.5),
     ...platform([1.85, 0.1, -0.4], 0.38),
@@ -134,7 +137,7 @@ function buildLayouts(count: number, labels: StageLabels): Layout[] {
     { ...audience, boxes: [], labels: [], core: 0, links: 0, side: 0 },
     { ...leak, boxes: [productBox], labels: [{ at: top(productBox), text: labels.product }], core: 0, links: 0, side: 1 },
     { ...person, boxes: [], labels: [], core: 1, links: 0, side: -1 },
-    { ...onBoxes(count, systemBoxes, 41), boxes: systemBoxes, labels: systemBoxes.map((box, index) => ({ at: top(box), text: labels.caseModules[index] })), core: 0, links: 0, side: 1 },
+    { ...onBoxes(count, systemBoxes, 41), boxes: systemBoxes, labels: named.map((text, index) => ({ at: top(systemBoxes[index * 2]), text })), core: 0, links: 0, side: 1 },
     {
       ...onBoxes(count, grownBoxes, 53),
       boxes: grownBoxes,

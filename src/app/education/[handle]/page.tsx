@@ -6,6 +6,7 @@ import { ArrowDown, ArrowUpRight, BadgeCheck, BookOpen, Calculator, CalendarChec
 import { FrontierHeader } from "@/components/landing/frontier-header";
 import { FrontierShell } from "@/components/landing/frontier-shell";
 import { Reveal } from "@/components/landing/reveal";
+import { ScottShowcase } from "@/components/education/scott-showcase";
 import { LegalLinks } from "@/components/legal/legal-links";
 import { caseModules, CHECKED, creators, findCreator, type ModuleIcon } from "@/lib/education";
 import frontier from "@/app/(landing)/frontier.module.css";
@@ -69,7 +70,7 @@ export default async function EducationPitchPage({ params }: PageProps<"/educati
   if (!creator) notFound();
   const labels = { product: creator.today.product, caseModules, modules: creator.modules.map((module) => module.name) };
   const menu = [
-    { title: "Pontian home", detail: "Frontier technology partner", href: "/" },
+    { title: "Pontian Education", detail: "Platforms for creators who teach", href: "/education" },
     ...sections.map((section) => ({ title: section.label, detail: `For ${creator.first}`, href: `#${section.id}` })),
     { title: "Talk with us", detail: "A first call", href: "#next" },
   ];
@@ -78,7 +79,7 @@ export default async function EducationPitchPage({ params }: PageProps<"/educati
     <FrontierShell>
       <div className={`${frontier.home} ${styles.page}`}>
         <a className={frontier.skip} href="#content">Skip to content</a>
-        <FrontierHeader context="Education" action={{ label: "Talk with us", href: "#next" }} pages={menu} />
+        <FrontierHeader context="Education" home="/education" action={{ label: "Talk with us", href: "#next" }} pages={menu} />
         <main id="content">
           <div className={styles.story} data-story>
             <Stage labels={labels} />
@@ -122,7 +123,7 @@ export default async function EducationPitchPage({ params }: PageProps<"/educati
                 <div className={styles.copy}>
                   <p className={styles.overline}>What we did for Scott / 2 of 3</p>
                   <h2 id="case-two-heading" className={styles.title}>We built him 1500 Blueprint.</h2>
-                  <p>We started with a set of drills and kept going. He now owns a platform with a question bank, practice tests that work like the real exam, daily drills, weekly live calls and courses. Students join free and upgrade to a monthly plan, and they subscribe to 1500 Blueprint, a name that does not depend on his.</p>
+                  <p>We started with a set of drills and kept going. Six months later he owns a platform with 15 areas, from a question bank and full-length tests to weekly live calls. Students join free and upgrade to a monthly plan, and they subscribe to 1500 Blueprint, a name that does not depend on his.</p>
                   <div className={styles.shots}>
                     <Shot file="first-drills" width={1265} height={983} alt="The first drills screen: cards for grammar, reading, word scan, vocabulary and math drills" caption="Our first build: a set of drills, June 2026" />
                     <Shot file="blueprint-home" width={1600} height={1000} alt="The 1500 Blueprint home page with a free sign-up button and a countdown to the next SAT" caption="1500blueprint.com today" />
@@ -148,6 +149,12 @@ export default async function EducationPitchPage({ params }: PageProps<"/educati
               </section>
             </div>
           </div>
+
+          <ScottShowcase
+            overline="What we built for Scott, in full"
+            heading="This is how much there is in Scott's platform today."
+            lead="Scott started with a tutoring site and a course on a rented platform. Every screen here was built for him since June 2026, and he owns all of it."
+          />
 
           <section className={styles.section} aria-labelledby="modules-heading">
             <Reveal className={styles.sectionHeading}>
@@ -282,7 +289,7 @@ export default async function EducationPitchPage({ params }: PageProps<"/educati
               <p>Checked {CHECKED}. Tell us if anything is out of date.</p>
             </details>
             <footer className={styles.footer}>
-              <Link href="/">Pontian <ArrowUpRight size={14} strokeWidth={1.5} aria-hidden="true" /></Link>
+              <Link href="/education">Pontian Education <ArrowUpRight size={14} strokeWidth={1.5} aria-hidden="true" /></Link>
               <span>Prepared for {creator.name}</span>
               <LegalLinks />
             </footer>

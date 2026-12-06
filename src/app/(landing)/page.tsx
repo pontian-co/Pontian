@@ -1,4 +1,6 @@
-import { ArrowDown } from "lucide-react";
+import Image from "next/image";
+import Link from "next/link";
+import { ArrowDown, ArrowUpRight } from "lucide-react";
 import { FrontierHeader } from "@/components/landing/frontier-header";
 import { Industries } from "@/components/landing/industries";
 import { LegalLinks } from "@/components/legal/legal-links";
@@ -35,6 +37,17 @@ export default function PontianPage() {
           <h2 id="pontian-approach" className={styles.statementText}>
             We build custom software, integrate AI and business systems, and keep them running, with a clear vision for what comes next.
           </h2>
+        </section>
+        <section className={styles.education} aria-labelledby="pontian-education">
+          <div className={styles.educationCopy}>
+            <p className={styles.educationLabel}>Pontian Education</p>
+            <h2 id="pontian-education" className={styles.educationTitle}>We also build learning platforms for creators who teach.</h2>
+            <p>Scott Robinson&apos;s SAT business began as one tutor and a rented course. We built him a platform with 15 areas that students now pay for monthly.</p>
+            <Link href="/education" className={styles.educationLink}>See Pontian Education <ArrowUpRight size={18} strokeWidth={1.5} aria-hidden="true" /></Link>
+          </div>
+          <Link href="/education" className={styles.educationShot} aria-label="See Pontian Education" tabIndex={-1}>
+            <Image src="/education/scott/app-home.png" alt="The home screen of the SAT platform Pontian built for Scott Robinson" width={800} height={499} sizes="(max-width: 900px) 100vw, 46vw" />
+          </Link>
         </section>
       </main>
       <footer className="border-t border-white/10 bg-[#080808] px-6 py-6 text-[#bdbdbd]">

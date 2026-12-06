@@ -6,7 +6,13 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Pause, Play } from "lucide-react";
 import { industries } from "@/lib/industries";
 import styles from "./industries.module.css";
 
-const count = industries.length;
+// The carousel also carries Education, which has its own front page instead of an industry page.
+type Tile = { name: string; headline: string; tone: string; href: string; image?: string; noir?: boolean; imagePosition?: string };
+const tiles: Tile[] = [
+  ...industries.map((industry) => ({ ...industry, href: `/industries/${industry.slug}` })),
+  { name: "Education", headline: "Platforms for creators who teach.", tone: "slate", href: "/education" },
+];
+const count = tiles.length;
 // Adjacent backgrounds differ; avoid red/blue text-background combinations.
 const brandPairings = [
   { backgroundColor: "#007dfe", color: "#fed603" },
@@ -16,8 +22,9 @@ const brandPairings = [
   { backgroundColor: "#f51625", color: "#fed603" },
   { backgroundColor: "#007dfe", color: "#fed603" },
   { backgroundColor: "#fed603", color: "#f51625" },
+  { backgroundColor: "#f51625", color: "#fed603" },
 ];
-const slides = [...industries, ...industries, ...industries];
+const slides = [...tiles, ...tiles, ...tiles];
 const SLIDE_DURATION = 6000;
 function subscribeToMotionPreference(update: () => void) {
   const media = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -161,7 +168,7 @@ export function Industries() {
       onPointerCancelCapture={() => { interacting.current = false; }}>
       <div className={styles.toolbar}>
         <div ref={categories} className={styles.categories} aria-label="Choose an industry">
-          {industries.map((industry, index) => <button key={industry.name} type="button" aria-pressed={active === index} onClick={() => goTo(count + index)}><span className={styles.tabProgress} aria-hidden="true" /><span className={styles.tabLabel}>{industry.name}</span></button>)}
+          {tiles.map((industry, index) => <button key={industry.name} type="button" aria-pressed={active === index} onClick={() => goTo(count + index)}><span className={styles.tabProgress} aria-hidden="true" /><span className={styles.tabLabel}>{industry.name}</span></button>)}
         </div>
       </div>
       <div className={styles.stage}>
@@ -199,7 +206,7 @@ export function Industries() {
               <span className={styles.cardBottom}><span>Explore solutions <ArrowUpRight size={17} /></span><span>0{index % count + 1} / 0{count}</span></span>
             </>;
             return <article key={index} className={`${styles.card} ${styles[industry.tone]}`} aria-roledescription="slide" aria-label={`${index % count + 1} of ${count}: ${industry.name}`} aria-hidden={index !== count + active}>
-            <Link href={`/industries/${industry.slug}`} draggable={false} className={styles.cardLink} tabIndex={index === count + active ? 0 : -1} aria-label={`Explore ${industry.name} solutions`}>{content}</Link>
+            <Link href={industry.href} draggable={false} className={styles.cardLink} tabIndex={index === count + active ? 0 : -1} aria-label={`Explore ${industry.name} solutions`}>{content}</Link>
             <div className={styles.arrows}>
               <button type="button" tabIndex={index === count + active ? 0 : -1} aria-label="Previous industry" onClick={() => goTo(index - 1)}><ArrowLeft strokeWidth={1.4} /></button>
               <button type="button" tabIndex={index === count + active ? 0 : -1} aria-label="Next industry" onClick={() => goTo(index + 1)}><ArrowRight strokeWidth={1.4} /></button>
@@ -208,7 +215,7 @@ export function Industries() {
         </div>
       </div>
       <div className={styles.status}>
-        <span aria-live={paused ? "polite" : "off"}>{industries[active].name}</span>
+        <span aria-live={paused ? "polite" : "off"}>{tiles[active].name}</span>
         <div className={styles.playback}>
           <button type="button" className={styles.playbackButton} aria-label={paused ? "Play industry slideshow" : "Pause industry slideshow"} onClick={() => setPauseOverride(!paused)}>{paused ? <Play size={13} /> : <Pause size={13} />}</button>
           <span>0{active + 1} / 0{count}</span>

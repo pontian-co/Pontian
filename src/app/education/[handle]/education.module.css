@@ -60,6 +60,25 @@
 .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .shots .shot img { aspect-ratio: 16 / 10; object-fit: cover; object-position: top left; }
 
+/* The Pontian Education front page. */
+.hubHero { text-align: center; }
+.hubHero .lede { max-width: 620px; }
+.hubActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 14px 28px; margin-top: 40px; }
+.hubPrimary { display: inline-flex; align-items: center; gap: 10px; height: 52px; padding: 0 26px; background: #f8f8f6; color: #161616; font-size: 15px; letter-spacing: -0.02em; transition: background 160ms ease-out, transform 100ms ease-out; }
+.hubPrimary:hover { background: #fed603; }
+.hubPrimary:active { transform: scale(0.98); }
+.hubSecondary { position: relative; padding: 14px 2px; font-size: 15px; color: #d6d6d3; text-decoration: underline; text-decoration-color: rgb(255 255 255 / 0.3); text-underline-offset: 5px; transition: color 160ms ease-out, text-decoration-color 160ms ease-out; }
+.hubSecondary:hover { color: #fff; text-decoration-color: #fed603; }
+.stages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; }
+.stages li > span { display: block; margin-top: 22px; font-size: 12px; color: var(--muted); }
+.stages li:nth-child(1) > span { color: var(--muted); }
+.stages li:nth-child(2) > span { color: var(--yellow); }
+.stages li:nth-child(3) > span { color: var(--blue); }
+.stages h3 { margin: 8px 0 10px; font-family: var(--font-frontier-headline), sans-serif; font-size: 24px; font-weight: 400; letter-spacing: -0.035em; }
+.stages p { margin: 0; font-size: 15px; line-height: 1.65; color: var(--copy); text-wrap: pretty; }
+.stageImage { overflow: hidden; border: 1px solid rgb(255 255 255 / 0.14); border-radius: 8px; background: var(--raised); }
+.stageImage img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; object-position: top; }
+
 /* Sections after the story. */
 .section { width: 86%; max-width: 1440px; margin-inline: auto; padding-block: clamp(80px, 9vw, 140px); border-top: 1px solid var(--rule); }
 .sectionHeading .title { max-width: 16em; }
@@ -215,6 +234,7 @@
   .sectionHeading, .market, .upside { grid-template-columns: 1fr; gap: 28px; }
   .sectionHeading { margin-bottom: 40px; }
   .modules, .terms { grid-template-columns: 1fr; }
+  .stages { grid-template-columns: 1fr; gap: 40px; }
   .modules li, .terms li, .modules li:not(:nth-child(3n + 1)), .terms li:not(:first-child) { padding: 24px 0 26px; border-left: 0; }
   .modules h3, .terms h3 { margin-top: 14px; }
   .appBody { grid-template-columns: 1fr; }

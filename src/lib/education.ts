@@ -53,7 +53,8 @@ export type Creator = {
 
 export const CHECKED = "December 6, 2026";
 
-export const caseModules = ["Question bank", "Practice tests", "Daily drills", "Weekly calls", "Courses", "Study planner"];
+// The 15 areas of Scott's platform, in the order the story draws them.
+export const caseModules = ["Question bank", "Full-length tests", "Drills", "Flashcards", "Courses", "Study planner", "Weekly calls", "Stats", "Duels", "Leaderboard", "Community", "Tutor marketplace", "Tutor dashboard", "Home", "Admin panel"];
 
 export const creators: Creator[] = [
   {

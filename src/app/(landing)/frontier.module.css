@@ -31,6 +31,22 @@
   .statementText { font-size: clamp(30px, 7.7vw, 50px); line-height: 1.18; letter-spacing: -.04em; }
   .statementAccent { margin-bottom: 28px; }
 }
+.education { display: grid; grid-template-columns: 0.95fr 1.05fr; gap: 7%; align-items: center; padding: clamp(80px, 9vw, 150px) 7%; background: #080808; color: #eeeeec; border-top: 1px solid rgb(255 255 255 / .1); }
+.educationCopy { max-width: 520px; justify-self: end; }
+.educationLabel { margin: 0 0 22px; font-size: 12px; color: #fed603; }
+.educationTitle { margin: 0 0 22px; font-family: var(--font-frontier-headline), sans-serif; font-size: clamp(30px, 3.2vw, 50px); font-weight: 400; line-height: 1.14; letter-spacing: -.04em; text-wrap: balance; }
+.educationCopy > p:not(.educationLabel) { margin: 0 0 30px; font-size: 16px; line-height: 1.7; color: #cfcfcc; text-wrap: pretty; }
+.educationLink { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px; background: #f8f8f6; color: #161616; font-size: 15px; letter-spacing: -.02em; transition: background 160ms ease-out, transform 100ms ease-out; }
+.educationLink:hover { background: #fed603; }
+.educationLink:active { transform: scale(.98); }
+.educationShot { display: block; overflow: hidden; border: 1px solid rgb(255 255 255 / .16); border-radius: 12px; transition: border-color 180ms ease-out, transform 180ms ease-out; }
+.educationShot:hover { border-color: rgb(255 255 255 / .4); transform: translateY(-3px); }
+.educationShot img { display: block; width: 100%; height: auto; }
+@media (max-width: 900px) {
+  .education { grid-template-columns: 1fr; gap: 40px; padding: 72px 24px; }
+  .educationCopy { justify-self: start; }
+}
+@media (prefers-reduced-motion: reduce) { .educationShot, .educationLink { transition: none; } }
 .explore { position: absolute; bottom: 34px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 10px 16px; white-space: nowrap; font-size: 13px; color: #d4d4d2; transition: color 180ms; }
 .explore:hover { color: #fff; }
 @keyframes explore-bounce {

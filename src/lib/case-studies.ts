@@ -71,17 +71,17 @@ export const caseStudies: CaseStudy[] = [
     clientDetail: "Scott’s SAT Prep",
     industry: "Education",
     title: "Building a connected platform for SAT learning",
-    overview: "A custom platform that brings Scott Robinson’s SAT lessons, student practice and membership management into one connected experience.",
-    intro: "1500 Blueprint is Scott Robinson’s SAT preparation business. We built a custom platform that brings his teaching content, student practice, and membership management into one connected experience.",
+    overview: "A custom SAT platform for Scott Robinson that grew from a set of drills into 15 areas, including a question bank, full-length tests, live calls and a tutor marketplace.",
+    intro: "1500 Blueprint is Scott Robinson’s SAT preparation business. We built him a platform he owns, starting with a set of drills in June 2026. It now has 15 areas, more than 2,500 practice questions and eight full-length tests, and students pay for it monthly.",
     engagement: "Custom learning and membership platform",
-    description: "How Pontian built a custom SAT learning platform for 1500 Blueprint (Scott’s SAT Prep): courses, digital SAT practice tests, a question bank, tutoring access, admin tools and memberships in one place.",
+    description: "How Pontian built 1500 Blueprint for Scott Robinson: an SAT platform with a question bank, full-length digital tests, drills, courses, weekly live calls, duels, a tutor marketplace, admin tools and monthly memberships.",
     pairing: { backgroundColor: "#fed603", color: "#007dfe" },
     sections: [
       {
         id: "the-business-need",
         heading: "The business need",
         blocks: [
-          { type: "p", text: "Scott needed software he could shape around his teaching approach. Courses, practice tools, and the steps for joining the program were spread across separate systems, making it harder to develop a consistent student experience." },
+          { type: "p", text: "Scott is an SAT tutor with a following of his own. His business was Scott’s SAT Prep: his time by the hour, and a course on a platform he rented from another developer. He could not change that software, and a student had to move between four separate sites to use everything he offered." },
         ],
       },
       {
@@ -91,12 +91,12 @@ export const caseStudies: CaseStudy[] = [
           {
             type: "list",
             items: [
-              { text: "A student workspace for courses, video lessons, practice questions, and progress." },
-              { text: "Full-length digital SAT practice tests with timed sections, saved attempts, and answer review." },
-              { text: "A question bank and targeted exercises so students can focus their practice on particular topics." },
-              { text: "Access to group tutoring calls and recordings within the learning platform." },
-              { text: "Administrative tools for publishing lessons, maintaining questions and explanations, and managing student access." },
-              { text: "Membership and payment flows connected to the content included in each plan." },
+              { lead: "Practice.", text: "A question bank of more than 2,500 questions, eight full-length adaptive tests laid out like the digital SAT, skill drills and flashcards." },
+              { lead: "Teaching.", text: "Video courses, a study planner built around each student’s test date, and a weekly live call with recordings." },
+              { lead: "Reasons to come back.", text: "Daily quests, streaks, weekly leagues and head-to-head duels with a rating for each subject." },
+              { lead: "Tutoring.", text: "A marketplace where students book tutors Scott has approved, with profiles, availability and lessons." },
+              { lead: "Running it.", text: "An admin panel with 12 tools for writing questions, publishing courses and managing students, plus a separate workspace for the creators who promote the platform." },
+              { lead: "Memberships.", text: "Free, Core and Max plans billed monthly, with each plan opening a defined set of content." },
             ],
           },
         ],
@@ -105,8 +105,8 @@ export const caseStudies: CaseStudy[] = [
         id: "how-it-works-in-practice",
         heading: "How it works in practice",
         blocks: [
-          { type: "p", text: "A student can sign in, work through a lesson, complete practice, and return to previous results without moving between separate learning sites. Scott’s team can update teaching material and manage the program through the same platform." },
-          { type: "p", text: "The work gives Scott a foundation he can continue developing around his students and teaching method." },
+          { type: "p", text: "A student signs in once, follows a plan for the week, practises, and sees what they got wrong. Scott’s team writes questions and publishes lessons in the same platform, and Scott ships changes to it himself." },
+          { type: "p", text: "The business has changed name twice as it grew. Scott’s SAT Prep was one tutor. 1500 Blueprint is a platform students subscribe to. It is now being renamed PrepBlu so it can cover exams beyond the SAT." },
         ],
       },
     ],

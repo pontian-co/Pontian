@@ -12,6 +12,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: absoluteUrl("/case-studies"), lastModified, changeFrequency: "monthly", priority: 0.9 },
     ...caseStudies.map((study) => ({ url: absoluteUrl(caseStudyHref(study.slug)), lastModified, changeFrequency: "monthly" as const, priority: 0.8 })),
     ...industries.map((industry) => ({ url: absoluteUrl(`/industries/${industry.slug}`), lastModified, changeFrequency: "monthly" as const, priority: 0.8 })),
+    { url: absoluteUrl("/education"), lastModified, changeFrequency: "monthly", priority: 0.8 },
     { url: absoluteUrl("/contact"), lastModified, changeFrequency: "yearly", priority: 0.5 },
     ...legal.map((path) => ({ url: absoluteUrl(path), lastModified, changeFrequency: "yearly" as const, priority: 0.2 })),
   ];

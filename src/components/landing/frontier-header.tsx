@@ -10,6 +10,7 @@ import { site } from "@/lib/site";
 const defaultPages = [
   { title: "Home", detail: "Frontier technology for industrial operations", href: "/" },
   { title: "Get Started", detail: "Tell us about your company", href: "/get-started" },
+  { title: "Education", detail: "Platforms for creators who teach", href: "/education" },
   { title: "Contact", detail: "Start a conversation with Pontian", href: "/contact" },
   { title: "Client Login", detail: "Sign in to your client workspace", href: site.clientLoginUrl },
   { title: "Privacy Policy", detail: "How Pontian handles personal information", href: "/privacy" },
@@ -22,9 +23,11 @@ type FrontierHeaderProps = {
   pages?: { title: string; detail: string; href: string }[];
   originalArtwork?: boolean;
   industrySlug?: string;
+  // Where the logo leads. Education pages send it to their own front page.
+  home?: string;
 };
 
-export function FrontierHeader({ context, action, pages = defaultPages, originalArtwork = false, industrySlug }: FrontierHeaderProps = {}) {
+export function FrontierHeader({ context, action, pages = defaultPages, originalArtwork = false, industrySlug, home = "/" }: FrontierHeaderProps = {}) {
   const startHref = industrySlug ? `/get-started?industry=${encodeURIComponent(industrySlug)}` : "/get-started";
   const resolvedAction = action ?? { label: "Get Started", href: startHref };
   const resolvedPages = pages.map((page) => (page.href === "/get-started" ? { ...page, href: startHref } : page));
@@ -53,7 +56,7 @@ export function FrontierHeader({ context, action, pages = defaultPages, original
   return (
     <>
       <header ref={header} className={styles.header}>
-        <Link href="/" className={styles.brand} aria-label="Pontian home">
+        <Link href={home} className={styles.brand} aria-label={home === "/" ? "Pontian home" : "Pontian Education"}>
           <span className={styles.mark}>
             {originalArtwork ? <Image src="/pontian/frontier-logo.png" alt="" width={2000} height={2000} unoptimized className={styles.logoArtwork} /> : <svg viewBox="0 0 2000 2000" aria-hidden="true" className={styles.logoArtwork}>
               <defs>

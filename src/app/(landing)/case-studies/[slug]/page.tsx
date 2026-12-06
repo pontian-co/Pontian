@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight } from "lucide-react";
 import { FrontierHeader } from "@/components/landing/frontier-header";
+import { ScottShowcase } from "@/components/education/scott-showcase";
 import { JsonLd } from "@/components/seo/json-ld";
 import { caseStudies, caseStudyHref, findCaseStudy, type CaseStudy } from "@/lib/case-studies";
 import { absoluteUrl, breadcrumbNode, founderNodes, founders, graph, organizationId, pageMetadata, websiteId } from "@/lib/seo";
@@ -147,6 +148,14 @@ export default async function CaseStudyPage({ params }: PageProps<"/case-studies
             )}
           </section>
         ))}
+
+        {study.slug === "1500-blueprint" && (
+          <ScottShowcase
+            overline="The platform today"
+            heading="What Scott's students and staff use every day."
+            lead="Every screen here was built for Scott since June 2026, on a codebase and infrastructure he owns. More creators who teach are on the Pontian Education page."
+          />
+        )}
 
         <section className={styles.more} aria-labelledby="more-title">
           <div className={styles.moreHead}>
