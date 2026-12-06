@@ -157,7 +157,7 @@ export default async function EducationPitchPage({ params }: PageProps<"/educati
             <section id="rival" className={styles.section} aria-labelledby="rival-heading">
               <Reveal className={styles.sectionHeading}>
                 <div>
-                  <p className={styles.overline}>What your audience pays for today</p>
+                  <p className={styles.overline}>Today, and what it could be</p>
                   <h2 id="rival-heading" className={styles.title}>{creator.rival.heading}</h2>
                 </div>
                 <p>{creator.rival.body}</p>
@@ -271,7 +271,7 @@ export default async function EducationPitchPage({ params }: PageProps<"/educati
               <li>
                 <span>02</span>
                 <h3>We build and run it</h3>
-                <p>We design and build the platform, set up payments, keep it online, and add features as people use it.</p>
+                <p>We design and build the platform, set up payments and keep it online. We also bring what we learned growing Scott&apos;s: the free tier, the paywalls, onboarding and email.</p>
               </li>
               <li>
                 <span>03</span>

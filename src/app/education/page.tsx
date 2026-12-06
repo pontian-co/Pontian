@@ -131,7 +131,7 @@ export default function EducationPage() {
               <li>
                 <span>02</span>
                 <h3>We build and run it</h3>
-                <p>We design and build the platform, set up payments, keep it online, and add features as people use it.</p>
+                <p>We design and build the platform, set up payments and keep it online. We also bring what we learned growing Scott&apos;s: the free tier, the paywalls, onboarding and email.</p>
               </li>
               <li>
                 <span>03</span>
