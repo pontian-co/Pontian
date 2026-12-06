@@ -46,7 +46,7 @@ export default function PontianPage() {
             <Link href="/education" className={styles.educationLink}>See Pontian Education <ArrowUpRight size={18} strokeWidth={1.5} aria-hidden="true" /></Link>
           </div>
           <Link href="/education" className={styles.educationShot} aria-label="See Pontian Education" tabIndex={-1}>
-            <Image src="/education/scott/app-home.png" alt="The home screen of the SAT platform Pontian built for Scott Robinson" width={800} height={499} sizes="(max-width: 900px) 100vw, 46vw" />
+            <Image src="/education/scott/app-home.jpg" alt="The home screen of the SAT platform Pontian built for Scott Robinson" width={2000} height={1197} sizes="(max-width: 900px) 100vw, 46vw" />
           </Link>
         </section>
       </main>

@@ -58,7 +58,7 @@ export function ScottShowcase({ overline, heading, lead }: ScottShowcaseProps) {
             <div className={styles.windowBar} aria-hidden="true"><i /><i /><i /><span>1500blueprint.com</span></div>
             <div className={styles.screens}>
               {scottScreens.map((item, index) => (
-                <Image key={item.file} src={`/education/scott/${item.file}.png`} alt={index === active ? item.alt : ""} width={item.width} height={item.height} sizes="(max-width: 900px) 100vw, 800px" data-active={index === active || undefined} priority={index === 0} />
+                <Image key={item.file} src={`/education/scott/${item.file}`} alt={index === active ? item.alt : ""} width={item.width} height={item.height} sizes="(max-width: 900px) 100vw, 1100px" data-active={index === active || undefined} priority={index === 0} />
               ))}
             </div>
           </div>
@@ -66,7 +66,7 @@ export function ScottShowcase({ overline, heading, lead }: ScottShowcaseProps) {
         </figure>
       </div>
 
-      <p className={styles.caption}>Screens captured from the live platform on {CAPTURED}, with the account and tutor names changed. Code changes counted on {COUNTED}.</p>
+      <p className={styles.caption}>Screens captured from the live platform on {CAPTURED}, with names and emails hidden. Code changes counted on {COUNTED}.</p>
     </section>
   );
 }
