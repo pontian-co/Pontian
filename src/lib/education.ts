@@ -28,6 +28,18 @@ export type UpsideModel =
 
 export type ModuleIcon = "bank" | "exam" | "daily" | "live" | "notes" | "tutors" | "path" | "manager" | "courses" | "tools" | "credits";
 
+/* The 3D story behind the first six chapters. Yellow is kept for the creator. */
+
+// Colours for a follower's clothes: scrubs or a vest, trousers, and a helmet.
+export type Outfit = { top: string; low?: string; hat?: string };
+
+// A street where the creator's sign sends followers into someone else's building, and
+// later into their own. `price` is the plan the creator's code sells.
+export type StreetStory = { kind: "street"; family: "nurse"; outfits: Outfit[]; code: string; rival: string; ticker: string; price: number; labels: [string, string]; own: { sign: string; ticker: string; labels: [string, string] } };
+// A yard of separate pieces beside someone else's bridge, later built into one of the creator's own.
+export type SiteStory = { kind: "site"; family: "engineer"; outfits: Outfit[]; link: string; rival: string; tags: string[]; labels: [string, string]; own: { sign: string; from: string; to: string; labels: [string, string] } };
+export type Story = StreetStory | SiteStory;
+
 export type Creator = {
   handle: string;
   first: string;
@@ -36,7 +48,8 @@ export type Creator = {
   description: string;
   hero: string;
   reach: { value: string; label: string }[];
-  today: { heading: string; body: string; product: string };
+  today: { heading: string; body: string };
+  story: Story;
   yours: { heading: string; body: string };
   build: { heading: string; body: string };
   modules: { name: string; detail: string; icon: ModuleIcon }[];
@@ -54,9 +67,6 @@ export type Creator = {
 
 export const CHECKED = "December 6, 2026";
 
-// The 15 areas of Scott's platform, in the order the story draws them.
-export const caseModules = ["Question bank", "Full-length tests", "Drills", "Flashcards", "Courses", "Study planner", "Weekly calls", "Stats", "Duels", "Leaderboard", "Community", "Tutor marketplace", "Tutor dashboard", "Home", "Admin panel"];
-
 export const creators: Creator[] = [
   {
     handle: "nursingstudybyally",
@@ -73,7 +83,17 @@ export const creators: Creator[] = [
     today: {
       heading: "Right now you are the middleman.",
       body: "Your followers trust you, so they use your code. Archer sells them a plan for $189 to $249 and keeps them as its customers. You get a commission and one $40 guide sale.",
-      product: "$40 study guide",
+    },
+    story: {
+      kind: "street",
+      family: "nurse",
+      outfits: [{ top: "#5b93c4" }, { top: "#5b93c4" }, { top: "#2f4a78" }, { top: "#7fb0d8" }, { top: "#3d8287" }],
+      code: "PASSWITHALLY",
+      rival: "Archer Review",
+      ticker: "SOLD WITH PASSWITHALLY",
+      price: 249,
+      labels: ["Archer keeps the customers", "You get a commission"],
+      own: { sign: "Your NCLEX platform", ticker: "YOUR MEMBERS", labels: ["They are your students now", "They pay you every month"] },
     },
     yours: {
       heading: "Own the platform instead of promoting one.",
@@ -163,7 +183,16 @@ export const creators: Creator[] = [
     today: {
       heading: "Seventeen downloads, each sold on its own.",
       body: "Civil Hub on Payhip has 13 paid products for $8 to $40 and four free ones. An engineer buys a PDF, downloads it, and has no account, no progress and no reason to come back. Meanwhile your first link sends followers to Quest Hub, a course platform that belongs to MIDAS.",
-      product: "$18 problem set",
+    },
+    story: {
+      kind: "site",
+      family: "engineer",
+      outfits: [{ top: "#e0622a", low: "#33435c" }, { top: "#e0622a", low: "#2b3038" }, { top: "#d9541f", low: "#4b5a70" }, { top: "#5f7288", low: "#333c48" }, { top: "#e0622a", low: "#5a5148" }],
+      link: "QUEST HUB",
+      rival: "Quest Hub",
+      tags: ["$18", "$25", "$20", "$40", "$8", "Free"],
+      labels: ["17 pieces, each sold on its own", "Your first link sends them here"],
+      own: { sign: "Civil Hub", from: "Student", to: "PE", labels: ["Your free tier is the way on", "One monthly plan for all of it"] },
     },
     yours: {
       heading: "Everything you have made, in one system.",

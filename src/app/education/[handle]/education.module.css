@@ -17,8 +17,12 @@
 
 /* The scrolling story: a stage that stays put and chapters that pass over it. */
 .story { position: relative; }
-.stage { position: sticky; top: 0; height: 100dvh; overflow: hidden; opacity: 0; transition: opacity 600ms ease-out; }
-.stage[data-ready] { opacity: 1; }
+.stage { position: sticky; top: 0; height: 100dvh; overflow: hidden; }
+.live { position: absolute; inset: 0; opacity: 0; }
+.stage[data-ready] .live { opacity: 1; }
+/* A still of the chapter, for the moment before the 3D is ready and for browsers without it. */
+.still { position: absolute; inset: 0; }
+.still img { width: 100%; height: 100%; object-fit: cover; }
 .stage::after { content: ""; position: absolute; inset: 0; background: url("/pontian/grain.svg") repeat; opacity: 0.07; pointer-events: none; }
 .chips { position: absolute; inset: 0; pointer-events: none; }
 .chips span {
@@ -39,6 +43,16 @@
   background: radial-gradient(closest-side, rgb(8 8 8 / 0.97), rgb(8 8 8 / 0.9) 66%, transparent);
 }
 .openingCopy::before { inset: -70px -90px; background: radial-gradient(closest-side, rgb(8 8 8 / 0.9), rgb(8 8 8 / 0.7) 60%, transparent); }
+/* A street scene is already dark behind the words, and its sign stands close to them. */
+.story .copy::before { inset: -110px -24px -110px -140px; }
+.story .chapter[data-side="right"] .copy::before { inset: -110px -140px -110px -24px; }
+.story .openingCopy::before { inset: -20px -60px; background: radial-gradient(closest-side, rgb(8 8 8 / 0.62), rgb(8 8 8 / 0.4) 60%, transparent); }
+.story .chips span { padding: 5px 10px; font-size: 13px; }
+.story .opening { padding-top: 168px; }
+/* Scott's captures shrink before they push a chapter past one screen. */
+.story .chapter:not(.opening) { padding-block: 96px 44px; }
+.story .copy > .shot a { max-height: max(190px, calc(100dvh - 560px)); }
+.story .copy > .shot img { object-fit: cover; object-position: top; }
 .copy { position: relative; width: min(580px, 100%); }
 .copy > p:not(.overline), .lede { font-size: 17px; line-height: 1.7; color: #cfcfcc; margin: 26px 0 0; max-width: 460px; text-wrap: pretty; }
 .lede { max-width: 560px; margin: 30px auto 0; color: #d6d6d3; }
@@ -277,6 +291,15 @@
   .reach { gap: 0 22px; margin-top: 24px; padding-top: 16px; }
   .reach dd { font-size: 21px; }
   .chips span { font-size: 10px; padding: 3px 6px; }
+  /* With a street scene, the model keeps the top of the screen to itself and the words pass below it. */
+  .story .stage { height: 54dvh; z-index: 2; background: #080808; }
+  .story .stage::before { content: ""; position: absolute; z-index: 1; inset: auto 0 0; height: 44px; background: linear-gradient(transparent, #080808); pointer-events: none; }
+  .story .chapters { margin-top: 0; }
+  .story .opening { padding-top: 26px; }
+  .story .copy > .shot a { max-height: none; }
+  .story .chapter, .story .chapter:not(.opening) { min-height: 62dvh; align-items: flex-start; padding: 26px 24px 64px; }
+  .story .copy::before, .story .openingCopy::before { content: none; }
+  .story .chips span { font-size: 12px; padding: 4px 8px; }
   .closeBody { margin-top: 32px; }
   .contact { width: 100%; justify-content: center; }
 }

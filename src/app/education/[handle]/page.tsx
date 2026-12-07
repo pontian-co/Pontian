@@ -8,7 +8,7 @@ import { FrontierShell } from "@/components/landing/frontier-shell";
 import { Reveal } from "@/components/landing/reveal";
 import { ScottShowcase } from "@/components/education/scott-showcase";
 import { LegalLinks } from "@/components/legal/legal-links";
-import { caseModules, CHECKED, creators, findCreator, type ModuleIcon } from "@/lib/education";
+import { CHECKED, creators, findCreator, type ModuleIcon } from "@/lib/education";
 import frontier from "@/app/(landing)/frontier.module.css";
 import { PlatformDemo } from "./demo";
 import { Stage } from "./stage";
@@ -68,7 +68,6 @@ export default async function EducationPitchPage({ params }: PageProps<"/educati
   const { handle } = await params;
   const creator = findCreator(handle);
   if (!creator) notFound();
-  const labels = { product: creator.today.product, caseModules, modules: creator.modules.map((module) => module.name) };
   const menu = [
     { title: "Pontian Education", detail: "Platforms for creators who teach", href: "/education" },
     ...sections.map((section) => ({ title: section.label, detail: `For ${creator.first}`, href: `#${section.id}` })),
@@ -82,7 +81,7 @@ export default async function EducationPitchPage({ params }: PageProps<"/educati
         <FrontierHeader context="Education" home="/education" action={{ label: "Talk with us", href: "#next" }} pages={menu} />
         <main id="content">
           <div className={styles.story} data-story>
-            <Stage labels={labels} />
+            <Stage story={creator.story} rooms={creator.modules.map(({ name, icon }) => ({ name, icon }))} />
             <div className={styles.chapters}>
               <section className={`${styles.chapter} ${styles.opening}`} data-chapter aria-labelledby="pitch-title">
                 <div className={styles.openingCopy}>
